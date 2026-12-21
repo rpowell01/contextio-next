@@ -8,6 +8,9 @@ parseStreamingTokens,
 estimateTokensFromText,
 ESTIMATED_TOKENS_PER_CHARACTER,
 type ParsedResponseUsage,
+detectRateLimit,
+isRateLimited,
+type RateLimitDetection,
 } from "../dist/response.js";
 
 type UsageWithThinking = ParsedResponseUsage & { thinkingTokens: number };
@@ -329,5 +332,110 @@ describe("estimateTokensFromText", () => {
 	it("exposes ESTIMATED_TOKENS_PER_CHARACTER as 0.25", () => {
 		assert.equal(ESTIMATED_TOKENS_PER_CHARACTER, 0.25);
 	});
+});
+
+describe("detectRateLimit / isRateLimited", () => {
+  it("detects HTTP 429 Too Many Requests", () => {
+    const result = detectRateLimit({ status: 429 });
+    assert.equal(result.isRateLimited, true);
+    assert.equal(result.statusCode, 429);
+    assert.equal(result.reason, "HTTP 429 Too Many Requests");
+    assert.equal(isRateLimited({ status: 429 }), true);
+  });
+
+  it("detects HTTP 429 via statusCode field", () => {
+    assert.equal(isRateLimited({ statusCode: 429 }), true);
+    assert.equal(isRateLimited({ status: 200 }), false);
+  });
+
+  it("parses Retry-After header into milliseconds", () => {
+    const result = detectRateLimit({
+      status: 429,
+      headers: { "retry-after": "30" },
+    });
+    assert.equal(result.isRateLimited, true);
+    assert.equal(result.retryAfter, 30000);
+  });
+
+  it("detects Anthropic rate_limit_error top-level type", () => {
+    const body = JSON.stringify({
+      type: "rate_limit_error",
+      message: "Rate limit exceeded",
+    });
+    const result = detectRateLimit({ status: 200, body });
+    assert.equal(result.isRateLimited, true);
+    assert.equal(result.provider, "anthropic");
+    assert.equal(result.reason, "Rate limit error type: rate_limit_error");
+    assert.equal(isRateLimited({ status: 200, body }), true);
+  });
+
+  it("detects Anthropic error object with rate_limit_error type", () => {
+    const body = JSON.stringify({
+      type: "error",
+      error: { type: "rate_limit_error", message: "Rate limit exceeded" },
+    });
+    const result = detectRateLimit({ status: 200, body });
+    assert.equal(result.isRateLimited, true);
+    assert.equal(result.provider, "anthropic");
+  });
+
+  it("detects OpenAI error object with rate_limit_error code", () => {
+    const body = JSON.stringify({
+      error: { code: "rate_limit_error", message: "Rate limit exceeded" },
+    });
+    const result = detectRateLimit({ status: 200, body });
+    assert.equal(result.isRateLimited, true);
+    assert.equal(result.provider, "openai");
+  });
+
+  it("detects OpenAI error message with rate limit keywords", () => {
+    const body = JSON.stringify({
+      error: { message: "Rate limit exceeded. Please try again later." },
+    });
+    const result = detectRateLimit({ status: 200, body });
+    assert.equal(result.isRateLimited, true);
+    assert.equal(result.provider, "openai");
+  });
+
+  it("detects rate limit keywords in top-level message", () => {
+    const body = JSON.stringify({
+      message: "Too many requests. Please slow down.",
+    });
+    const result = detectRateLimit({ status: 200, body });
+    assert.equal(result.isRateLimited, true);
+  });
+
+  it("detects rate limit keywords in raw SSE body", () => {
+    const body = `data: {"error":{"message":"Rate limit exceeded","type":"rate_limit_error","code":429}}\n\n`;
+    const result = detectRateLimit({ status: 200, body });
+    assert.equal(result.isRateLimited, true);
+  });
+
+  it("returns false for non-rate-limit responses", () => {
+    const body = JSON.stringify({
+      id: "msg_123",
+      type: "message",
+      content: [{ type: "text", text: "Hello" }],
+    });
+    const result = detectRateLimit({ status: 200, body });
+    assert.equal(result.isRateLimited, false);
+    assert.equal(result.reason, null);
+    assert.equal(isRateLimited({ status: 200, body }), false);
+  });
+
+  it("returns false for empty input", () => {
+    const result = detectRateLimit({});
+    assert.equal(result.isRateLimited, false);
+    assert.equal(result.statusCode, null);
+    assert.equal(isRateLimited({}), false);
+  });
+
+  it("429 status takes precedence over body content", () => {
+    const body = JSON.stringify({ error: { message: "OK" } });
+    const result = detectRateLimit({ status: 429, body });
+    assert.equal(result.isRateLimited, true);
+    assert.equal(result.statusCode, 429);
+    assert.equal(result.reason, "HTTP 429 Too Many Requests");
+  });
 });
 });

@@ -42,6 +42,14 @@ ESTIMATED_TOKENS_PER_CHARACTER,
 type ParsedResponseUsage,
 } from "./response.js";
 
+// Rate limit detection: detect 429 and provider-specific rate limit errors
+export {
+detectRateLimit,
+isRateLimited,
+type RateLimitDetection,
+type RateLimitInput,
+} from "./response.js";
+
 // Input security: prompt injection and suspicious pattern detection
 export {
   scanSecurity,

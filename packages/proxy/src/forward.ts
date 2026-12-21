@@ -25,6 +25,7 @@ import {
   extractSource,
   resolveTargetUrl,
   selectHeaders,
+  detectRateLimit,
 } from "@contextio/core";
 import type {
   ApiFormat,
@@ -1307,20 +1308,56 @@ export function createProxyHandler(
                   // Streaming response was buffered for retry, but no retry was needed
                   // Delegate to finishResponse to write headers/body and run capture
                   const streamBody = Buffer.concat(streamBufferChunks);
+                  // Detect rate limiting in the buffered streaming body (SSE error
+                  // events, 429 status, etc.) so response plugins can act on it.
+                  const streamRateLimit = detectRateLimit({
+                    status: proxyRes.statusCode,
+                    headers: proxyRes.headers as HeaderMap,
+                    body: streamBody.toString("utf8"),
+                  });
                   const streamHeaders: HeaderMap = {
                     ...(proxyRes.headers as HeaderMap),
                     ...(captureId ? { "x-contextio-capture-id": captureId } : {}),
                   };
+                  if (streamRateLimit.isRateLimited) {
+                    streamHeaders["x-contextio-rate-limited"] = "true";
+                    if (streamRateLimit.retryAfter) {
+                      streamHeaders["x-contextio-retry-after"] = String(
+                        streamRateLimit.retryAfter,
+                      );
+                    }
+                  }
                   finishResponse(streamBody, streamHeaders, proxyRes.statusCode || 0);
                 }
               } else if (shouldBufferResponse) {
                 const retryId = currentCtx.headers["x-retry-id"];
+
+                // Detect rate limiting in the non-streaming response so that
+                // response plugins (e.g. retry) can act on it. Checks HTTP 429
+                // status, 'rate_limit_error' error types, and provider-specific
+                // rate limit patterns in the body.
+                const rateLimit = detectRateLimit({
+                  status: proxyRes.statusCode,
+                  headers: proxyRes.headers as HeaderMap,
+                  body: respBody,
+                });
+                const rateLimitHeaders: HeaderMap = {};
+                if (rateLimit.isRateLimited) {
+                  rateLimitHeaders["x-contextio-rate-limited"] = "true";
+                  if (rateLimit.retryAfter) {
+                    rateLimitHeaders["x-contextio-retry-after"] = String(
+                      rateLimit.retryAfter,
+                    );
+                  }
+                }
+
                 const respCtx: ResponseContext = {
                   status: proxyRes.statusCode || 0,
                   headers: {
                     ...((proxyRes.headers as HeaderMap) || {}),
                     ...(retryId ? { "x-retry-id": retryId } : {}),
                     ...(captureId ? { "x-contextio-capture-id": captureId } : {}),
+                    ...rateLimitHeaders,
                   },
                   body: respBody,
                   isStreaming: false,
