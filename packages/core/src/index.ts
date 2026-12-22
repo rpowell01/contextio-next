@@ -117,6 +117,7 @@ export type {
   CaptureData,
   EncryptionAtRestConfig,
   ExtractSourceResult,
+  FallbackProviderConfig,
   HeaderMap,
   JsonObject,
   JsonValue,
