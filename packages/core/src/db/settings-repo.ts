@@ -4,7 +4,7 @@
  */
 
 import { getDb } from "./connection.js";
-import type { Provider, RateLimitConfig, StreamingRetryConfig } from "../types.js";
+import type { Provider, RateLimitConfig, StreamingRetryConfig, FallbackProviderConfig } from "../types.js";
 import fs from "node:fs";
 
 /** Default redaction configuration per provider. */
@@ -66,6 +66,7 @@ export interface SettingsRow {
 	rate_limiter: string; // JSON blob
 	streaming_retry: string; // JSON blob
 	redact_providers: string; // JSON blob
+	fallback_providers: string; // JSON blob
 	// Feature flags (migration 014)
 	enable_logger: number;
 	enable_redact: number;
@@ -147,6 +148,8 @@ export interface Settings {
 	streamingRetry: Record<Provider, StreamingRetryConfig>;
 	// Redaction enabled per provider (true = redact this provider)
 	redactProviders: Record<Provider, boolean>;
+	// Fallback provider configuration per provider
+	fallbackProviders: Record<Provider, FallbackProviderConfig>;
 	// Feature flags
 	enableLogger: boolean;
 	enableRedact: boolean;
@@ -348,6 +351,19 @@ const DEFAULT_SETTINGS: Settings = {
 		kilo: true,
 		unknown: true,
 	},
+	// Fallback provider configuration per provider
+	fallbackProviders: {
+		anthropic: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+		openai: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+		chatgpt: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+		gemini: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+		geminiCodeAssist: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+		vertex: { enabled: false, fallbackProvider: "gemini", fallbackModel: "" },
+		nvidia: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+		openrouter: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+		kilo: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+		unknown: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+	},
 	// Proxy configuration
 	proxyBindHost: "0.0.0.0",
 	proxyPort: 4040,
@@ -409,6 +425,7 @@ function rowToSettings(row: SettingsRow): Settings {
 		rateLimiter: safeJsonParse(row.rate_limiter, DEFAULT_RATE_LIMITER),
 		streamingRetry: safeJsonParse(row.streaming_retry, DEFAULT_STREAMING_RETRY),
 		redactProviders: safeJsonParse(row.redact_providers, DEFAULT_REDACT_PROVIDERS),
+		fallbackProviders: safeJsonParse(row.fallback_providers, DEFAULT_SETTINGS.fallbackProviders),
 		// Feature flags (migration 014)
 		enableLogger: row.enable_logger === 1,
 		enableRedact: row.enable_redact === 1,
@@ -479,6 +496,7 @@ function settingsToRow(settings: Partial<Settings>): Omit<SettingsRow, "id" | "c
 		rate_limiter: JSON.stringify(merged.rateLimiter),
 		streaming_retry: JSON.stringify(merged.streamingRetry),
 		redact_providers: JSON.stringify(merged.redactProviders),
+		fallback_providers: JSON.stringify(merged.fallbackProviders),
 		// Feature flags (migration 014)
 		enable_logger: merged.enableLogger ? 1 : 0,
 		enable_redact: merged.enableRedact ? 1 : 0,
@@ -576,6 +594,7 @@ INSERT INTO settings (
 			id, log_dir, max_sessions, redact_preset, redact_reversible, redact_policy_file,
 			redact_policy_enabled, redact_paths_only, redact_paths_skip, redact_disabled_rules,
 			redact_providers,
+			fallback_providers,
 			encryption_at_rest, capture_cleanup_enabled, capture_cleanup_interval_hours,
 			capture_cleanup_max_age_days, theme, oidc_enabled, oidc_public_url, oidc_issuer,
 			show_page_load_time, feedback_store_enabled, feedback_store_type, feedback_store_path,
@@ -590,7 +609,7 @@ INSERT INTO settings (
 			upstream_gemini_url, upstream_vertex_url, upstream_nvidia_url, upstream_kilo_url,
 			upstream_gemini_code_assist_url
 ) VALUES (
-			'default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			'default', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		)
 		ON CONFLICT(id) DO UPDATE SET
 			log_dir = excluded.log_dir,
@@ -603,6 +622,7 @@ INSERT INTO settings (
 			redact_paths_skip = excluded.redact_paths_skip,
 			redact_disabled_rules = excluded.redact_disabled_rules,
 			redact_providers = excluded.redact_providers,
+			fallback_providers = excluded.fallback_providers,
 			encryption_at_rest = excluded.encryption_at_rest,
 			capture_cleanup_enabled = excluded.capture_cleanup_enabled,
 			capture_cleanup_interval_hours = excluded.capture_cleanup_interval_hours,
@@ -661,6 +681,7 @@ INSERT INTO settings (
 			row.redact_paths_skip,
 			row.redact_disabled_rules,
 			row.redact_providers,
+			row.fallback_providers,
 			row.encryption_at_rest,
 			row.capture_cleanup_enabled,
 			row.capture_cleanup_interval_hours,
@@ -756,6 +777,7 @@ export function getSettingsWithMeta(appliedEnvKeys?: Set<keyof Settings>): { set
 	rateLimiter: { envVar: "", dynamic: false },
 	streamingRetry: { envVar: "", dynamic: false },
 	redactProviders: { envVar: "", dynamic: false },
+	fallbackProviders: { envVar: "", dynamic: false },
 	// Feature flags
 		enableLogger: { envVar: "CONTEXTIO_ENABLE_LOGGER", dynamic: false },
 		enableRedact: { envVar: "CONTEXTIO_ENABLE_REDACT", dynamic: false },
@@ -954,6 +976,30 @@ function validateAndMergeSettings(input: unknown): Settings {
 		return result;
 	};
 
+	// Parse fallbackProviders
+	const parseFallbackProviders = (key: string): Record<Provider, FallbackProviderConfig> => {
+		const fp = obj[key];
+		if (typeof fp !== "object" || fp === null) {
+			return DEFAULT_SETTINGS.fallbackProviders;
+		}
+		const fpObj = fp as Record<string, unknown>;
+		const result = {} as Record<Provider, FallbackProviderConfig>;
+		for (const provider of ["anthropic", "openai", "chatgpt", "gemini", "geminiCodeAssist", "vertex", "nvidia", "openrouter", "kilo", "unknown"] as Provider[]) {
+			const p = fpObj[provider];
+			if (typeof p === "object" && p !== null) {
+				const pObj = p as { enabled?: unknown; fallbackProvider?: unknown; fallbackModel?: unknown };
+				result[provider] = {
+					enabled: typeof pObj.enabled === "boolean" ? pObj.enabled : DEFAULT_SETTINGS.fallbackProviders[provider].enabled,
+					fallbackProvider: typeof pObj.fallbackProvider === "string" ? pObj.fallbackProvider : DEFAULT_SETTINGS.fallbackProviders[provider].fallbackProvider,
+					fallbackModel: typeof pObj.fallbackModel === "string" ? pObj.fallbackModel : DEFAULT_SETTINGS.fallbackProviders[provider].fallbackModel,
+				};
+			} else {
+				result[provider] = { ...DEFAULT_SETTINGS.fallbackProviders[provider] };
+			}
+		}
+		return result;
+	};
+
 	// Helper to parse JSON array of strings
 	const parseStringArray = (key: string, defaultVal: string[]): string[] => {
 		const v = obj[key];
@@ -1010,6 +1056,7 @@ function validateAndMergeSettings(input: unknown): Settings {
 		rateLimiter: parseRateLimiter("rateLimiter"),
 		streamingRetry: parseStreamingRetry("streamingRetry"),
 		redactProviders: parseRedactProviders("redactProviders"),
+		fallbackProviders: parseFallbackProviders("fallbackProviders"),
 		// Feature flags
 		enableLogger: getBoolean("enableLogger", DEFAULT_SETTINGS.enableLogger),
 		enableRedact: getBoolean("enableRedact", DEFAULT_SETTINGS.enableRedact),

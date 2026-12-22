@@ -19,6 +19,20 @@ export interface StreamingRetryConfig {
   maxBufferSizeMB: number;
 }
 
+/**
+ * Fallback provider configuration for a single provider.
+ * When enabled, requests to this provider will fall back to the configured
+ * fallback provider if the primary is rate limited or unavailable.
+ */
+export interface FallbackProviderConfig {
+  /** Whether fallback is enabled for this provider. */
+  enabled: boolean;
+  /** The provider ID to fall back to (must differ from this provider). */
+  fallbackProvider: Provider;
+  /** The model to use when falling back to the fallback provider. */
+  fallbackModel: string;
+}
+
 export interface Settings {
   logDir: string;
   maxSessions: number;
@@ -66,6 +80,8 @@ export interface Settings {
   streamingRetry: Record<Provider, StreamingRetryConfig>;
   // Redaction enabled per provider (true = redact this provider)
   redactProviders: Record<Provider, boolean>;
+  // Fallback provider configuration per provider
+  fallbackProviders: Record<Provider, FallbackProviderConfig>;
   // Feature flags
   enableLogger: boolean;
   enableRedact: boolean;
@@ -202,6 +218,10 @@ export const SETTING_ENV_MAP: Record<
     dynamic: false,
   },
   redactProviders: {
+    envVar: "", // No direct env var - configured via settings file/UI with per-provider keys
+    dynamic: false,
+  },
+  fallbackProviders: {
     envVar: "", // No direct env var - configured via settings file/UI with per-provider keys
     dynamic: false,
   },
@@ -721,6 +741,19 @@ export const DEFAULT_SETTINGS: Settings = {
     kilo: true,
     unknown: true,
   },
+  // Fallback provider configuration per provider
+  fallbackProviders: {
+    anthropic: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+    openai: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+    chatgpt: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+    gemini: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+    geminiCodeAssist: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+    vertex: { enabled: false, fallbackProvider: "gemini", fallbackModel: "" },
+    nvidia: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+    openrouter: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+    kilo: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+    unknown: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+  },
   // Feature flags
   enableLogger: true,
   enableRedact: true,
@@ -942,6 +975,28 @@ detectorMode: validateEnum("detectorMode", ["rules", "llm", "hybrid", "auto"]) a
       }
       return result;
     })(),
+    fallbackProviders: (() => {
+      const fp = obj.fallbackProviders;
+      if (typeof fp !== "object" || fp === null) {
+        return DEFAULT_SETTINGS.fallbackProviders;
+      }
+      const fpObj = fp as Record<string, unknown>;
+      const result = {} as Record<Provider, FallbackProviderConfig>;
+      for (const provider of ["anthropic", "openai", "chatgpt", "gemini", "geminiCodeAssist", "vertex", "nvidia", "openrouter", "kilo", "unknown"] as Provider[]) {
+        const p = fpObj[provider];
+        if (typeof p === "object" && p !== null) {
+          const pObj = p as { enabled?: unknown; fallbackProvider?: unknown; fallbackModel?: unknown };
+          result[provider] = {
+            enabled: typeof pObj.enabled === "boolean" ? pObj.enabled : DEFAULT_SETTINGS.fallbackProviders[provider].enabled,
+            fallbackProvider: typeof pObj.fallbackProvider === "string" ? pObj.fallbackProvider : DEFAULT_SETTINGS.fallbackProviders[provider].fallbackProvider,
+            fallbackModel: typeof pObj.fallbackModel === "string" ? pObj.fallbackModel : DEFAULT_SETTINGS.fallbackProviders[provider].fallbackModel,
+          };
+        } else {
+          result[provider] = { ...DEFAULT_SETTINGS.fallbackProviders[provider] };
+        }
+      }
+      return result;
+    })(),
     // Feature flags
     enableLogger: validateBoolean("enableLogger"),
     enableRedact: validateBoolean("enableRedact"),
@@ -1037,6 +1092,28 @@ export function validateSettingsLenient(input: unknown): Settings {
     for (const provider of ["anthropic", "openai", "chatgpt", "gemini", "geminiCodeAssist", "vertex", "nvidia", "openrouter", "kilo", "unknown"] as Provider[]) {
       const v = rpObj[provider];
       result[provider] = typeof v === "boolean" ? v : true;
+    }
+    return result;
+  })(),
+  fallbackProviders: (() => {
+    const fp = obj.fallbackProviders;
+    if (typeof fp !== "object" || fp === null) {
+      return DEFAULT_SETTINGS.fallbackProviders;
+    }
+    const fpObj = fp as Record<string, unknown>;
+    const result = {} as Record<Provider, FallbackProviderConfig>;
+    for (const provider of ["anthropic", "openai", "chatgpt", "gemini", "geminiCodeAssist", "vertex", "nvidia", "openrouter", "kilo", "unknown"] as Provider[]) {
+      const p = fpObj[provider];
+      if (typeof p === "object" && p !== null) {
+        const pObj = p as { enabled?: unknown; fallbackProvider?: unknown; fallbackModel?: unknown };
+        result[provider] = {
+          enabled: typeof pObj.enabled === "boolean" ? pObj.enabled : DEFAULT_SETTINGS.fallbackProviders[provider].enabled,
+          fallbackProvider: typeof pObj.fallbackProvider === "string" ? pObj.fallbackProvider : DEFAULT_SETTINGS.fallbackProviders[provider].fallbackProvider,
+          fallbackModel: typeof pObj.fallbackModel === "string" ? pObj.fallbackModel : DEFAULT_SETTINGS.fallbackProviders[provider].fallbackModel,
+        };
+      } else {
+        result[provider] = { ...DEFAULT_SETTINGS.fallbackProviders[provider] };
+      }
     }
     return result;
   })(),

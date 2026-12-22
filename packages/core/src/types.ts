@@ -378,6 +378,20 @@ export interface StreamingRetryConfig {
 	maxBufferSizeMB: number;
 }
 
+/**
+ * Fallback provider configuration for a single provider (settings-specific).
+ * When enabled, requests to this provider will fall back to the configured
+ * fallback provider if the primary is rate limited or unavailable.
+ */
+export interface FallbackProviderConfig {
+	/** Whether fallback is enabled for this provider. */
+	enabled: boolean;
+	/** The provider ID to fall back to (must differ from this provider). */
+	fallbackProvider: Provider;
+	/** The model to use when falling back to the fallback provider. */
+	fallbackModel: string;
+}
+
 // --- Provider configuration ---
 
 /**

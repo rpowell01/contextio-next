@@ -3,8 +3,9 @@
 import { MainLayout } from "@/components/main-layout";
 import { apiClient } from "@/lib/api";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
-import type { Settings, SettingMeta, RateLimitConfig, StreamingRetryConfig } from "@/lib/settings";
+import type { Settings, SettingMeta, RateLimitConfig, StreamingRetryConfig, FallbackProviderConfig } from "@/lib/settings";
 import type { ProviderConfig, ProviderMetadata, MaintenanceOperation, MaintenanceResult } from "@/types/api";
+import type { Provider } from "@contextio/core";
 import type { PresetName } from "@contextio/redact";
 import { useState, useEffect, useRef } from "react";
 import { useAdminProtection } from "@/hooks/use-admin-auth";
@@ -14,6 +15,7 @@ import { FalsePositiveManager } from "@/components/FalsePositiveManager";
 import { LogsViewer } from "@/components/logs-viewer";
 import { EnvironmentVariablesPanel } from "@/components/environment-variables-panel";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -262,6 +264,8 @@ const SETTING_DESCRIPTIONS: Record<keyof Omit<Settings, "theme">, string> = {
     "Upstream Kilo URL for forwarding. If empty, uses default Kilo endpoint. Requires a proxy restart to apply.",
   upstreamGeminiCodeAssistUrl:
     "Upstream Gemini Code Assist URL for forwarding. If empty, uses default Gemini Code Assist endpoint. Requires a proxy restart to apply.",
+  fallbackProviders:
+    "Configure fallback providers per provider. When enabled, requests fall back to the selected provider if the primary is rate limited or unavailable. Requires a proxy restart to apply.",
 };
 
 function SettingBadges({ meta }: { meta: SettingMeta | undefined }) {
@@ -799,6 +803,19 @@ export default function SettingsPage() {
       openrouter: true,
       kilo: true,
       unknown: true,
+    },
+    // Fallback provider configuration per provider
+    fallbackProviders: {
+      anthropic: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+      openai: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+      chatgpt: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+      gemini: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+      geminiCodeAssist: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+      vertex: { enabled: false, fallbackProvider: "gemini", fallbackModel: "" },
+      nvidia: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+      openrouter: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+      kilo: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
+      unknown: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
     },
     // Feature flags
     enableLogger: true,
@@ -1620,6 +1637,122 @@ export default function SettingsPage() {
                 </table>
               </div>
             )}
+
+            {/* Fallback Configuration Section */}
+            <div className="mt-8">
+              <h3 className="font-semibold mb-4">Fallback Provider Configuration</h3>
+              <p className="text-xs text-muted-foreground mb-4">
+                Configure fallback providers for each provider. When enabled, requests will fall
+                back to the selected provider if the primary is rate limited or unavailable. The
+                fallback provider must be different from the primary provider.
+              </p>
+              <div className="space-y-3">
+                {providers.map((provider) => {
+                  const fallbackConfig = settings.fallbackProviders?.[provider.id as Provider];
+                  const isEnabled = fallbackConfig?.enabled ?? false;
+                  const fallbackProvider = fallbackConfig?.fallbackProvider ?? "";
+                  const fallbackModel = fallbackConfig?.fallbackModel ?? "";
+                  const otherProviders = providers.filter((p) => p.id !== provider.id);
+                  const isSelfSelected = fallbackProvider === provider.id;
+                  return (
+                    <div
+                      key={provider.id}
+                      className="rounded-lg border p-4 bg-background"
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <div>
+                          <h4 className="font-medium">{provider.name}</h4>
+                          <p className="text-xs text-muted-foreground">{provider.id}</p>
+                        </div>
+                        <Switch
+                          checked={isEnabled}
+                          onCheckedChange={(checked) =>
+                            updateFallbackProvider(provider.id as Provider, "enabled", checked)
+                          }
+                          disabled={isSettingOverridden("fallbackProviders")}
+                        />
+                      </div>
+                      <div className="grid gap-4 md:grid-cols-3 items-end">
+                        <div>
+                          <Label
+                            htmlFor={`fallback-provider-${provider.id}`}
+                            className="text-xs font-medium text-muted-foreground block mb-1"
+                          >
+                            Fallback Provider
+                          </Label>
+                          <Select
+                            value={fallbackProvider}
+                            onValueChange={(value) =>
+                              updateFallbackProvider(
+                                provider.id as Provider,
+                                "fallbackProvider",
+                                value,
+                              )
+                            }
+                            disabled={!isEnabled || isSettingOverridden("fallbackProviders")}
+                          >
+                            <SelectTrigger id={`fallback-provider-${provider.id}`}>
+                              <SelectValue placeholder="Select provider" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {otherProviders.map((p) => (
+                                <SelectItem key={p.id} value={p.id}>
+                                  {p.name} ({p.id})
+                                </SelectItem>
+                              ))}
+                              {otherProviders.length === 0 && (
+                                <SelectItem value="" disabled>
+                                  No other providers available
+                                </SelectItem>
+                              )}
+                            </SelectContent>
+                          </Select>
+                          {isSelfSelected && (
+                            <p className="text-xs text-destructive mt-1">
+                              Fallback provider must differ from primary provider
+                            </p>
+                          )}
+                          {!isEnabled && (
+                            <p className="text-xs text-muted-foreground mt-1">
+                              Enable fallback to configure
+                            </p>
+                          )}
+                        </div>
+                        <div>
+                          <Label
+                            htmlFor={`fallback-model-${provider.id}`}
+                            className="text-xs font-medium text-muted-foreground block mb-1"
+                          >
+                            Fallback Model
+                          </Label>
+                          <Input
+                            id={`fallback-model-${provider.id}`}
+                            value={fallbackModel}
+                            onChange={(e) =>
+                              updateFallbackProvider(
+                                provider.id as Provider,
+                                "fallbackModel",
+                                e.target.value,
+                              )
+                            }
+                            placeholder="e.g. claude-3-5-sonnet"
+                            disabled={!isEnabled || isSettingOverridden("fallbackProviders")}
+                          />
+                          <p className="text-xs text-muted-foreground">
+                            Leave empty to use the fallback provider&apos;s default model
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {isSettingOverridden("fallbackProviders") && (
+                <div className="mt-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                  This setting is controlled by an environment variable and cannot be changed here.
+                </div>
+              )}
+            </div>
           </div>
         );
       default:
@@ -1849,6 +1982,23 @@ export default function SettingsPage() {
       redactProviders: {
         ...prev.redactProviders,
         [providerId]: enabled,
+      },
+    }));
+  };
+
+  const updateFallbackProvider = (
+    providerId: string,
+    field: keyof FallbackProviderConfig,
+    value: string | boolean,
+  ) => {
+    setSettings((prev) => ({
+      ...prev,
+      fallbackProviders: {
+        ...prev.fallbackProviders,
+        [providerId]: {
+          ...prev.fallbackProviders?.[providerId],
+          [field]: value,
+        },
       },
     }));
   };
