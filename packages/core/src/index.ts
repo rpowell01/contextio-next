@@ -50,6 +50,25 @@ type RateLimitDetection,
 type RateLimitInput,
 } from "./response.js";
 
+// Fallback provider selection and health tracking
+export {
+FallbackManager,
+createFallbackManager,
+type FallbackConfig,
+type ProviderHealth,
+type ConversationState,
+type FallbackDecision,
+type ProviderHealthStatus,
+DEFAULT_FALLBACK_CONFIG,
+} from "./fallback.js";
+
+// Session-level fallback state tracking
+export {
+SessionManager,
+type SessionFallbackState,
+type SessionManagerConfig,
+} from "./session-manager.js";
+
 // Input security: prompt injection and suspicious pattern detection
 export {
   scanSecurity,
@@ -98,6 +117,7 @@ export type {
   CaptureData,
   EncryptionAtRestConfig,
   ExtractSourceResult,
+  FallbackProviderConfig,
   HeaderMap,
   JsonObject,
   JsonValue,

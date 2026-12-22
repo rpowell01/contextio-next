@@ -10,6 +10,7 @@ import fs from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ProxyConfig, ProxyPlugin, Provider } from "@contextio/core";
+import { SessionManager } from "@contextio/core";
 import { upsertRedactionMetadata, getSettings } from "@contextio/core/db";
 
 import { resolveConfig } from "./config.js";
@@ -102,6 +103,10 @@ export function createProxy(
  ): ProxyInstance {
    const resolved = resolveConfig(config);
    const logTraffic = !!config?.logTraffic;
+
+   // Session-level fallback state tracker, shared across all requests handled
+   // by this proxy instance.
+   const sessionManager: SessionManager = new SessionManager();
 
    // Load settings from database for redact plugin config (disabled rules, etc.)
    const storedSettings = getSettings();
@@ -199,6 +204,7 @@ export function createProxy(
     plugins: effectivePlugins,
     logTraffic,
     providers,
+    sessionManager,
   });
 
   const adminHandler = createAdminHandler({ plugins: effectivePlugins, logTraffic, startTime, oidc: resolved.oidc });

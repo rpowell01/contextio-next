@@ -27,9 +27,11 @@ import {
   selectHeaders,
   detectRateLimit,
 } from "@contextio/core";
+import { getSettings } from "@contextio/core/db";
 import type {
   ApiFormat,
   CaptureData,
+  FallbackProviderConfig,
   HeaderMap,
   JsonValue,
   ProxyPlugin,
@@ -37,6 +39,7 @@ import type {
   ProviderConfig,
   RequestContext,
   ResponseContext,
+  SessionManager,
   Upstreams,
 } from "@contextio/core";
 import { SERVICE_IDENTIFIER } from "@contextio/core";
@@ -104,6 +107,8 @@ export interface ForwardOptions {
   plugins: ProxyPlugin[];
   logTraffic: boolean;
   providers: Record<string, ProviderConfig>;
+  /** Optional session manager for tracking per-session fallback provider state. */
+  sessionManager?: SessionManager;
 }
 
 // --- Plugin pipeline helpers ---
@@ -681,7 +686,7 @@ export function createProxyHandler(
       );
     }
 
-    const { targetUrl, provider, apiFormat } = resolveTargetUrl(
+    let { targetUrl, provider, apiFormat } = resolveTargetUrl(
       cleanPath,
       search,
       routingHeaders,
@@ -699,6 +704,36 @@ export function createProxyHandler(
       console.error(
         `[DEBUG] Headers: ${headerKeys.map((k) => `${k}=${req.headers[k]}`).join(", ")}`,
       );
+    }
+
+    // Track per-session fallback state: capture the primary provider on first
+    // request and keep lastActivity fresh for TTL cleanup.
+    if (opts.sessionManager && sessionId) {
+      opts.sessionManager.getOrCreateSession(sessionId, provider);
+    }
+
+    // Apply session-level fallback routing: if the session is in fallback mode
+    // and the resolved provider is the session's primary provider, route to the
+    // fallback provider's upstream instead so fallback persists across requests
+    // in the same conversation.
+    if (opts.sessionManager && sessionId) {
+      const session = opts.sessionManager.getSession(sessionId);
+      if (session?.isFallbackActive && session.activeProvider && provider === session.primaryProvider) {
+        const fallbackUpstream = opts.upstreams[session.activeProvider as keyof Upstreams];
+        if (fallbackUpstream) {
+          try {
+            const targetUrlObj = new URL(targetUrl!);
+            const fallbackUrlObj = new URL(fallbackUpstream);
+            targetUrlObj.hostname = fallbackUrlObj.hostname;
+            targetUrlObj.port = fallbackUrlObj.port;
+            targetUrlObj.protocol = fallbackUrlObj.protocol;
+            targetUrl = targetUrlObj.toString();
+            provider = session.activeProvider;
+          } catch {
+            // Ignore URL parse errors; keep the original targetUrl and provider
+          }
+        }
+      }
     }
 
     if (!targetUrl) {
@@ -1326,6 +1361,31 @@ export function createProxyHandler(
                         streamRateLimit.retryAfter,
                       );
                     }
+                    // Activate session-level fallback when the primary provider is rate limited
+                    if (opts.sessionManager && sessionId) {
+                      const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
+                        sessionId,
+                      );
+                      if (!isAlreadyInFallback) {
+                        const settings = getSettings();
+                        const fallbackConfig =
+                          settings?.fallbackProviders?.[
+                            provider as Provider
+                          ];
+                        if (
+                          fallbackConfig?.enabled &&
+                          fallbackConfig.fallbackProvider &&
+                          fallbackConfig.fallbackProvider !== provider
+                        ) {
+                          opts.sessionManager.activateFallback(
+                            sessionId,
+                            fallbackConfig.fallbackProvider,
+                            fallbackConfig.fallbackModel,
+                            `streaming rate limit on ${provider}`,
+                          );
+                        }
+                      }
+                    }
                   }
                   finishResponse(streamBody, streamHeaders, proxyRes.statusCode || 0);
                 }
@@ -1348,6 +1408,29 @@ export function createProxyHandler(
                     rateLimitHeaders["x-contextio-retry-after"] = String(
                       rateLimit.retryAfter,
                     );
+                  }
+                  // Activate session-level fallback when the primary provider is rate limited
+                  if (opts.sessionManager && sessionId) {
+                    const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
+                      sessionId,
+                    );
+                    if (!isAlreadyInFallback) {
+                      const settings = getSettings();
+                      const fallbackConfig =
+                        settings?.fallbackProviders?.[provider as Provider];
+                      if (
+                        fallbackConfig?.enabled &&
+                        fallbackConfig.fallbackProvider &&
+                        fallbackConfig.fallbackProvider !== provider
+                      ) {
+                        opts.sessionManager.activateFallback(
+                          sessionId,
+                          fallbackConfig.fallbackProvider,
+                          fallbackConfig.fallbackModel,
+                          `rate limit on ${provider}`,
+                        );
+                      }
+                    }
                   }
                 }
 
