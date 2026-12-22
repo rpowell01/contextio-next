@@ -62,6 +62,13 @@ type ProviderHealthStatus,
 DEFAULT_FALLBACK_CONFIG,
 } from "./fallback.js";
 
+// Session-level fallback state tracking
+export {
+SessionManager,
+type SessionFallbackState,
+type SessionManagerConfig,
+} from "./session-manager.js";
+
 // Input security: prompt injection and suspicious pattern detection
 export {
   scanSecurity,

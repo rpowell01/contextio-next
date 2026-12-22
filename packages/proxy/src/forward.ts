@@ -37,6 +37,7 @@ import type {
   ProviderConfig,
   RequestContext,
   ResponseContext,
+  SessionManager,
   Upstreams,
 } from "@contextio/core";
 import { SERVICE_IDENTIFIER } from "@contextio/core";
@@ -104,6 +105,8 @@ export interface ForwardOptions {
   plugins: ProxyPlugin[];
   logTraffic: boolean;
   providers: Record<string, ProviderConfig>;
+  /** Optional session manager for tracking per-session fallback provider state. */
+  sessionManager?: SessionManager;
 }
 
 // --- Plugin pipeline helpers ---
@@ -699,6 +702,12 @@ export function createProxyHandler(
       console.error(
         `[DEBUG] Headers: ${headerKeys.map((k) => `${k}=${req.headers[k]}`).join(", ")}`,
       );
+    }
+
+    // Track per-session fallback state: capture the primary provider on first
+    // request and keep lastActivity fresh for TTL cleanup.
+    if (opts.sessionManager && sessionId) {
+      opts.sessionManager.getOrCreateSession(sessionId, provider);
     }
 
     if (!targetUrl) {
