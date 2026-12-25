@@ -4,28 +4,30 @@ layout: doc
 
 # Fallback Provider
 
-Detects rate-limited responses and retries them on the same provider using exponential backoff. Provides the building blocks (rate limit detection, retry headers, provider priority) for implementing cross-provider fallback strategies. Works for both streaming (SSE) and non-streaming responses.
+Detects failure responses and automatically retries them — first on the same provider using exponential backoff, then on a configured fallback provider. Works for both streaming (SSE) and non-streaming responses.
 
 ## Overview
 
-When a provider returns a rate limit response (HTTP 429 or a provider-specific rate limit error), the proxy:
+When a provider returns a failure response (HTTP status code >= 400), the proxy:
 
-1. **Detects** the rate limit using `detectRateLimit()` — checks HTTP 429 status, `rate_limit_error` error types, and provider-specific error patterns (Anthropic/OpenAI)
-2. **Retries** the request on the same provider using exponential backoff with jitter (retry plugin)
-3. **Injects** `x-contextio-rate-limited` and `x-contextio-retry-after` headers into proxied responses so downstream plugins and clients can act on rate limiting
-4. **Tracks** upstream 429 responses per provider for metrics
+1. **Detects** failures using `detectRateLimit()` — checks HTTP 429 status, `rate_limit_error` error types, and provider-specific error patterns (Anthropic/OpenAI)
+2. **Retries** the request on the **same provider** using exponential backoff with jitter (retry plugin)
+3. **Activates cross-provider fallback** for subsequent requests in the same session — routing them to the configured fallback provider's upstream automatically
+4. **Injects** `x-contextio-failed`, `x-contextio-rate-limited`, and `x-contextio-retry-after` headers into proxied responses
 
 ```
-Request → Primary Provider → Rate Limited? ──Yes──► Retry (backoff, same provider)
-                                      │              │
-                                      │              No ──► Return to client
-                                      │
-                                      No ──► Return to client
-                                      │
-                                      All retries exhausted ──► Return 429 to client
+Request 1 → Primary Provider → Failed? ──Yes──► Retry (backoff, same provider)
+                                       │              │
+                                       │              No ──► Return to client
+                                       │
+                                       No ──► Return to client
+                                       │
+                                       All retries exhausted ──► Activate fallback for session
+
+Request 2+ (same session) → Fallback Provider (automatic routing)
 ```
 
-> **Note**: Cross-provider fallback (retrying on a different provider when the primary is rate limited) is **not automatically implemented**. The proxy retries on the same provider only. Use provider priority and client-side logic to implement cross-provider fallback if needed (see [Cross-Provider Fallback](#cross-provider-fallback)).
+> **Cross-provider fallback is automatically implemented**. When the primary provider fails, the proxy automatically routes subsequent requests in the same session to the configured fallback provider. No client-side logic is needed.
 
 ## Configuration Options
 
@@ -45,7 +47,7 @@ Request → Primary Provider → Rate Limited? ──Yes──► Retry (backoff
 
 ### Provider Selection Order
 
-The proxy classifies requests to a single provider using detection heuristics (path, headers, auth patterns). There is **no automatic cross-provider fallback** based on provider preference — the proxy routes to one provider and retries on that same provider if rate limited.
+The proxy classifies requests to a single provider using detection heuristics (path, headers, auth patterns). When the primary provider fails, **automatic cross-provider fallback** routes subsequent requests in the same session to the configured fallback provider.
 
 The detection order in `routing.ts` is:
 
@@ -59,7 +61,7 @@ The detection order in `routing.ts` is:
 8. OpenAI (path patterns and auth patterns)
 9. Unknown (catch-all)
 
-Client-side fallback logic can try providers in any order the client chooses (see [Cross-Provider Fallback](#cross-provider-fallback)).
+The proxy handles cross-provider fallback automatically for subsequent requests in the same session. Client-side logic is not required but can be used for additional strategies (see [Cross-Provider Fallback](#cross-provider-fallback)).
 
 ### Per-Provider Rate Limit Overrides
 
@@ -95,7 +97,8 @@ const retry = createRetryPlugin({
   },
   onRetryExhausted: (error, request) => {
     console.error(`Provider ${request.provider} exhausted all retries`);
-    // Implement cross-provider fallback here if desired
+    // Cross-provider fallback is handled automatically by the proxy.
+    // This hook is available for custom logic if needed.
   },
 });
 
@@ -120,25 +123,25 @@ const proxy = createProxy({
 
 ### 1. Same-Provider Retry (Default)
 
-When a provider returns HTTP 429 or a `rate_limit_error`, the retry plugin retries the request on the **same provider** with exponential backoff. This handles transient rate limits where waiting briefly allows the request to succeed.
+When a provider returns any HTTP failure response (status code >= 400) or a `rate_limit_error`, the retry plugin retries the request on the **same provider** with exponential backoff. This handles transient failures where waiting briefly allows the request to succeed.
 
 ```
-Attempt 1: HTTP 429 → wait 500ms → Attempt 2: HTTP 429 → wait 1000ms → Attempt 3: success
+Attempt 1: HTTP 500 → wait 500ms → Attempt 2: HTTP 429 → wait 1000ms → Attempt 3: success
 ```
 
 ### 2. Streaming Response Fallback
 
-For streaming (SSE) responses, rate limit detection works on the buffered SSE body. The proxy detects `rate_limit_error` events in the stream and can trigger retry before the stream completes.
+For streaming (SSE) responses, failure detection works on the buffered SSE body. The proxy detects `rate_limit_error` events in the stream and can trigger retry before the stream completes.
 
 ```
 Stream: data: {...} → data: {"error": {"type": "rate_limit_error"}} → detect → retry
 ```
 
-### 3. Cross-Provider Fallback (Client-Side or Custom)
+### 3. Additional Client-Side Fallback (Optional)
 
-The proxy does **not** automatically switch providers on rate limit. To implement cross-provider fallback:
+The proxy automatically handles cross-provider fallback for subsequent requests in the same session. For more complex scenarios (e.g., trying multiple fallback providers in sequence), you can implement additional client-side logic:
 
-**Option A: Client-side fallback** — Client respects `x-contextio-rate-limited` and tries the next provider:
+**Option A: Client-side fallback** — Client respects `x-contextio-failed` and `x-contextio-rate-limited` headers and tries the next provider:
 
 ```typescript
 async function fetchWithFallback(url, body, providers) {
@@ -255,7 +258,8 @@ interface RateLimitDetection {
 
 | Header | When Set | Example Value |
 |--------|----------|---------------|
-| `x-contextio-rate-limited` | Rate limit detected in response | `"true"` |
+| `x-contextio-failed` | Primary provider returned failure (status >= 400) | `"true"` |
+| `x-contextio-rate-limited` | Rate limit detected in response (HTTP 429 or provider-specific) | `"true"` |
 | `x-contextio-retry-after` | Rate limit detected + Retry-After header present | `"30000"` (ms) |
 
 These headers are added to both non-streaming (buffered) and streaming (buffered-for-retry) response paths in `forward.ts`.
@@ -370,6 +374,18 @@ const isStreamRateLimited = isRateLimited({
 | Retry storm | `CONTEXTIO_RETRY_MAX_ATTEMPTS` too high | Reduce to 2-3, add jitter |
 | Buffer too small | `CONTEXTIO_RATE_LIMIT_*_BUFFER` | Increase to 10-50 for burst traffic |
 
+### Scenario: Fallback Not Triggering on Non-429 Errors
+
+**Symptoms:** Provider returns HTTP 500/502/503 but no retry/fallback occurs.
+
+**Explanation:** The proxy now triggers fallback on **any** failure response (status >= 400), not just 429. If you're seeing failures without retries, check:
+
+| Cause | Check | Fix |
+|-------|-------|-----|
+| Retry plugin not loaded | Server startup logs | Verify retry plugin is loaded |
+| Status code not in retryable list | `CONTEXTIO_RETRY_RETRYABLE_STATUS_CODES` | Ensure 500, 502, 503 are included |
+| Rate limiter disabled | `CONTEXTIO_ENABLE_RATE_LIMITER` | Set to `true` |
+
 ### Scenario: Retry Never Triggers on 429
 
 **Symptoms:** Provider returns 429 but no retry attempt is made.
@@ -380,9 +396,9 @@ const isStreamRateLimited = isRateLimited({
 | 429 not in retryable codes | `CONTEXTIO_RETRY_RETRYABLE_STATUS_CODES` | Ensure `429` is included |
 | Retry plugin not loaded | Server startup logs | Verify retry plugin is loaded |
 
-### Scenario: Streaming Response Not Detected as Rate Limited
+### Scenario: Streaming Response Not Detected as Failed
 
-**Symptoms:** SSE stream contains rate limit error but proxy doesn't detect it.
+**Symptoms:** SSE stream contains error but proxy doesn't detect it.
 
 | Cause | Check | Fix |
 |-------|-------|-----|
@@ -402,7 +418,7 @@ const isStreamRateLimited = isRateLimited({
 
 ### Scenario: Cross-Provider Fallback Not Working
 
-**Symptoms:** Primary provider rate limits, but request isn't retried on a different provider.
+**Symptoms:** Primary provider fails, but request isn't retried on a different provider.
 
 **Explanation:** Cross-provider fallback is **not automatically implemented** by the proxy. The retry plugin only retries on the same provider.
 

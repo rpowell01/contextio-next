@@ -1354,14 +1354,18 @@ export function createProxyHandler(
                     ...(proxyRes.headers as HeaderMap),
                     ...(captureId ? { "x-contextio-capture-id": captureId } : {}),
                   };
-                  if (streamRateLimit.isRateLimited) {
-                    streamHeaders["x-contextio-rate-limited"] = "true";
-                    if (streamRateLimit.retryAfter) {
-                      streamHeaders["x-contextio-retry-after"] = String(
-                        streamRateLimit.retryAfter,
-                      );
+                  // Activate session-level fallback on any failure response (status >= 400)
+                  const isFailure = proxyRes.statusCode && proxyRes.statusCode >= 400;
+                  if (isFailure) {
+                    streamHeaders["x-contextio-failed"] = "true";
+                    if (streamRateLimit.isRateLimited) {
+                      streamHeaders["x-contextio-rate-limited"] = "true";
+                      if (streamRateLimit.retryAfter) {
+                        streamHeaders["x-contextio-retry-after"] = String(
+                          streamRateLimit.retryAfter,
+                        );
+                      }
                     }
-                    // Activate session-level fallback when the primary provider is rate limited
                     if (opts.sessionManager && sessionId) {
                       const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
                         sessionId,
@@ -1381,7 +1385,7 @@ export function createProxyHandler(
                             sessionId,
                             fallbackConfig.fallbackProvider,
                             fallbackConfig.fallbackModel,
-                            `streaming rate limit on ${provider}`,
+                            `failure response (${proxyRes.statusCode}) on ${provider}`,
                           );
                         }
                       }
@@ -1402,14 +1406,20 @@ export function createProxyHandler(
                   body: respBody,
                 });
                 const rateLimitHeaders: HeaderMap = {};
-                if (rateLimit.isRateLimited) {
-                  rateLimitHeaders["x-contextio-rate-limited"] = "true";
-                  if (rateLimit.retryAfter) {
-                    rateLimitHeaders["x-contextio-retry-after"] = String(
-                      rateLimit.retryAfter,
-                    );
+                // Activate session-level fallback on any failure response (status >= 400)
+                const isFailure = proxyRes.statusCode && proxyRes.statusCode >= 400;
+                if (isFailure) {
+                  // Mark the response as failed
+                  rateLimitHeaders["x-contextio-failed"] = "true";
+                  // Preserve rate limit headers if applicable
+                  if (rateLimit.isRateLimited) {
+                    rateLimitHeaders["x-contextio-rate-limited"] = "true";
+                    if (rateLimit.retryAfter) {
+                      rateLimitHeaders["x-contextio-retry-after"] = String(
+                        rateLimit.retryAfter,
+                      );
+                    }
                   }
-                  // Activate session-level fallback when the primary provider is rate limited
                   if (opts.sessionManager && sessionId) {
                     const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
                       sessionId,
@@ -1427,7 +1437,7 @@ export function createProxyHandler(
                           sessionId,
                           fallbackConfig.fallbackProvider,
                           fallbackConfig.fallbackModel,
-                          `rate limit on ${provider}`,
+                          `failure response (${proxyRes.statusCode}) on ${provider}`,
                         );
                       }
                     }
