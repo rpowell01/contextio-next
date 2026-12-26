@@ -1379,44 +1379,46 @@ export function createProxyHandler(
                          );
                        }
                      }
-                     console.error('[FALLBACK DEBUG] opts.sessionManager:', !!opts.sessionManager, 'sessionId:', sessionId);
-                   console.error('[FALLBACK DEBUG] isFailure=', isFailure, 'sessionId=', sessionId, 'opts.sessionManager=', !!opts.sessionManager);
-                   if (opts.sessionManager && sessionId) {
-                     const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
-                       sessionId,
-                     );
-                     console.error('[FALLBACK DEBUG] isAlreadyInFallback=', isAlreadyInFallback);
-                       if (!isAlreadyInFallback) {
-                         const settings = getSettings();
-                         const fallbackConfig =
-                           settings?.fallbackProviders?.[
-                             provider as Provider
-                           ];
-                         if (
-                           fallbackConfig?.enabled &&
-                           fallbackConfig.fallbackProvider &&
-                           fallbackConfig.fallbackProvider !== provider
-                         ) {
+                    if (opts.sessionManager && sessionId) {
+                      const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
+                        sessionId,
+                      );
+                        if (!isAlreadyInFallback) {
+                          const settings = getSettings();
+                          const fallbackConfig =
+                            settings?.fallbackProviders?.[
+                              provider as Provider
+                            ];
+                          if (
+                            fallbackConfig?.enabled &&
+                            fallbackConfig.fallbackModel
+                          ) {
+                            // Fall back to a different model on the SAME provider
+                            // (API keys are sent per-request in headers, so we must
+                            // keep the same provider and just change the model)
+                            const fallbackModel = fallbackConfig.fallbackModel;
+                            
+                            // Activate fallback in session manager for future requests
                             opts.sessionManager.activateFallback(
                               sessionId,
-                              fallbackConfig.fallbackProvider,
-                              fallbackConfig.fallbackModel,
+                              provider,
+                              fallbackModel,
                               `failure response (${proxyRes.statusCode}) on ${provider}`,
                             );
-
-                            console.error('[FALLBACK DEBUG] Streaming failure detected, retrying with fallback provider');
-
-                            // Update the provider in the context to use fallback
-                            currentCtx.provider = fallbackConfig.fallbackProvider as Provider;
-
-                            // Re-issue the forward request to the fallback provider
+                            
+                            // Modify the model in the request body and re-issue
+                            if (currentCtx.body && typeof currentCtx.body === "object" && !Array.isArray(currentCtx.body)) {
+                              (currentCtx.body as Record<string, unknown>).model = fallbackModel;
+                            }
+                            
+                            // Re-issue the forward request to the same provider with fallback model
                             doForward(currentCtx);
                             return; // Don't call finishResponse with the failed response
-                         }
-                       }
-                     }
-                   }
-                   finishResponse(streamBody, streamHeaders, proxyRes.statusCode || 0);
+                          }
+                        }
+                      }
+                    }
+                    finishResponse(streamBody, streamHeaders, proxyRes.statusCode || 0);
                 }
               } else if (shouldBufferResponse) {
                 const retryId = currentCtx.headers["x-retry-id"];
@@ -1434,100 +1436,96 @@ export function createProxyHandler(
                 // Activate session-level fallback on any failure response (status >= 400)
                 const isFailure = proxyRes.statusCode && proxyRes.statusCode >= 400;
                 let fallbackRetried = false;
-                if (isFailure) {
-                  // Mark the response as failed
-                  rateLimitHeaders["x-contextio-failed"] = "true";
-                  // Preserve rate limit headers if applicable
-                  if (rateLimit.isRateLimited) {
-                    rateLimitHeaders["x-contextio-rate-limited"] = "true";
-                    if (rateLimit.retryAfter) {
-                      rateLimitHeaders["x-contextio-retry-after"] = String(
-                        rateLimit.retryAfter,
-                      );
-                    }
-                  }
-                  if (opts.sessionManager && sessionId) {
-                    const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
-                      sessionId,
-                    );
-                    if (!isAlreadyInFallback) {
+                 if (isFailure) {
+                   // Mark the response as failed
+                   rateLimitHeaders["x-contextio-failed"] = "true";
+                   // Preserve rate limit headers if applicable
+                   if (rateLimit.isRateLimited) {
+                     rateLimitHeaders["x-contextio-rate-limited"] = "true";
+                     if (rateLimit.retryAfter) {
+                       rateLimitHeaders["x-contextio-retry-after"] = String(
+                         rateLimit.retryAfter,
+                       );
+                     }
+                   }
+                   if (opts.sessionManager && sessionId) {
+                     const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
+                       sessionId,
+                     );
+                     if (!isAlreadyInFallback) {
                        const settings = getSettings();
                        const fallbackConfig =
                          settings?.fallbackProviders?.[provider as Provider];
-                       console.error('[FALLBACK DEBUG] settings:', !!settings, 'fallbackConfig:', fallbackConfig, 'provider:', provider);
-                      if (
-                        fallbackConfig?.enabled &&
-                        fallbackConfig.fallbackProvider &&
-                        fallbackConfig.fallbackProvider !== provider
-                      ) {
-                        // Check if we've already attempted fallback to prevent infinite loops
-                        if (!fallbackAttempted) {
-                          // Redirect to fallback provider
-                          const fallbackProvider = fallbackConfig.fallbackProvider;
-                          const fallbackModel = fallbackConfig.fallbackModel;
-                          
-                           // Update the provider in the context to use fallback
-                           // This will cause doForward to redirect to the fallback provider
-                           currentCtx.provider = fallbackProvider as Provider;
-                           
-                           // Also update targetUrl to point to the fallback provider's upstream
-                           // Construct the new targetUrl using the fallback provider's upstream
-                           const fallbackUpstream = opts.upstreams?.[fallbackProvider as keyof typeof opts.upstreams];
-                           if (fallbackUpstream && targetUrl) {
-                             // Parse the original targetUrl to preserve path and query
-                             const originalUrl = new URL(targetUrl);
-                             const fallbackUrl = new URL(fallbackUpstream);
-                             // Replace the origin with the fallback upstream, keep path and query
-                             targetUrl = `${fallbackUrl.origin}${originalUrl.pathname}${originalUrl.search}`;
-                           }
+                       if (
+                         fallbackConfig?.enabled &&
+                         fallbackConfig.fallbackModel
+                       ) {
+                         // Check if we've already attempted fallback to prevent infinite loops
+                         if (!fallbackAttempted) {
+                           // Fall back to a different model on the SAME provider
+                           // (API keys are sent per-request in headers, so we must
+                           // keep the same provider and just change the model)
+                           const fallbackModel = fallbackConfig.fallbackModel;
                            
                            // Mark that we've attempted fallback
                            fallbackAttempted = true;
                            fallbackRetried = true;
-                          
-                          // Activate fallback in session manager for future requests
-                          opts.sessionManager.activateFallback(
-                            sessionId,
-                            fallbackProvider,
-                            fallbackModel,
-                            `failure response (${proxyRes.statusCode}) on ${provider}`,
-                          );
-                          
-                          // Re-issue the request to the fallback provider
-                          // Use the original request body from the retry plugin buffer if available
-                          try {
-                            const retryPlugin = plugins.find((p) => p.name === "retry");
-                            let bodyBuffer: Buffer | undefined;
-                            let bodyJson: JsonValue | undefined;
-                            
-                            if (retryPlugin && (retryPlugin as any)._internal?.getRequestBody) {
-                              bodyBuffer = (retryPlugin as any)._internal.getRequestBody(retryId || "") ??
-                                (captureId ? (retryPlugin as any)._internal.getRequestBody(captureId) : undefined);
-                              bodyJson = (retryPlugin as any)._internal.getRequestBodyJson?.(retryId || "") ??
-                                (captureId ? (retryPlugin as any)._internal.getRequestBodyJson?.(captureId) : undefined);
-                            }
-                            
-                            if (bodyBuffer) {
-                              // Create new context with body for fallback retry
-                              doForward({
-                                ...currentCtx,
-                                rawBody: bodyBuffer,
-                                body: bodyJson ?? currentCtx.body,
-                              });
-                              return;
-                            } else {
-                              // No body buffer available, just redirect with current context
-                              doForward(currentCtx);
-                              return;
-                            }
-                          } catch (err) {
-                            console.error("Fallback retry setup error:", err);
-                            // Fall through to return the original failure
-                          }
+                           
+                           // Activate fallback in session manager for future requests
+                           opts.sessionManager.activateFallback(
+                             sessionId,
+                             provider,
+                             fallbackModel,
+                             `failure response (${proxyRes.statusCode}) on ${provider}`,
+                           );
+                           
+                           // Re-issue the request to the same provider with the fallback model
+                           // Use the original request body from the retry plugin buffer if available
+                           try {
+                             const retryPlugin = plugins.find((p) => p.name === "retry");
+                             let bodyBuffer: Buffer | undefined;
+                             let bodyJson: JsonValue | undefined;
+                             
+                             if (retryPlugin && (retryPlugin as any)._internal?.getRequestBody) {
+                               bodyBuffer = (retryPlugin as any)._internal.getRequestBody(retryId || "") ??
+                                 (captureId ? (retryPlugin as any)._internal.getRequestBody(captureId) : undefined);
+                               bodyJson = (retryPlugin as any)._internal.getRequestBodyJson?.(retryId || "") ??
+                                 (captureId ? (retryPlugin as any)._internal.getRequestBodyJson?.(captureId) : undefined);
+                             }
+                             
+                             // Modify the model in the request body
+                             if (bodyJson && typeof bodyJson === "object" && !Array.isArray(bodyJson)) {
+                               (bodyJson as Record<string, unknown>).model = fallbackModel;
+                             } else if (currentCtx.body && typeof currentCtx.body === "object" && !Array.isArray(currentCtx.body)) {
+                               (currentCtx.body as Record<string, unknown>).model = fallbackModel;
+                             }
+                             
+                             if (bodyBuffer) {
+                               // Re-serialize body with fallback model
+                               const newBodyBuffer = Buffer.from(
+                                 JSON.stringify(bodyJson ?? currentCtx.body),
+                                 "utf8",
+                               );
+                               // Create new context with fallback model
+                               doForward({
+                                 ...currentCtx,
+                                 rawBody: newBodyBuffer,
+                                 body: bodyJson ?? currentCtx.body,
+                               });
+                               return;
+                             } else {
+                               // No body buffer available, just redirect with current context
+                               doForward(currentCtx);
+                               return;
+                             }
+                           } catch (err) {
+                             console.error("Fallback retry setup error:", err);
+                             // Fall through to return the original failure
+                           }
                         }
-                      }
-                    }
-                  }
+                       }
+                     }
+                   }
                 }
 
                 // If we've already retried to fallback, don't send the original failure response
