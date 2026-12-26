@@ -1407,12 +1407,21 @@ export function createProxyHandler(
                             );
                             
                             // Modify the model in the request body and re-issue
+                            let modifiedBody: Record<string, unknown>;
                             if (currentCtx.body && typeof currentCtx.body === "object" && !Array.isArray(currentCtx.body)) {
-                              (currentCtx.body as Record<string, unknown>).model = fallbackModel;
+                              modifiedBody = { ...currentCtx.body, model: fallbackModel };
+                            } else {
+                              modifiedBody = { model: fallbackModel };
                             }
                             
+                            // Create new body buffer with fallback model
+                            const newBodyBuffer = Buffer.from(JSON.stringify(modifiedBody), "utf8");
                             // Re-issue the forward request to the same provider with fallback model
-                            doForward(currentCtx);
+                            doForward({
+                              ...currentCtx,
+                              rawBody: newBodyBuffer,
+                              body: modifiedBody,
+                            });
                             return; // Don't call finishResponse with the failed response
                           }
                         }
