@@ -242,6 +242,7 @@ export function createCombinedProxy(
     plugins,
     logTraffic,
     providers: resolved.providers,
+    sessionManager,
   });
 
   const adminHandler = createAdminHandler({ plugins, logTraffic, startTime, oidc: resolved.oidc, sessionManager });
