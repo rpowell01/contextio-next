@@ -889,7 +889,7 @@ export function createProxyHandler(
           delete ctx.headers["content-encoding"];
         }
 
-        const targetParsed = url.parse(targetUrl);
+        const targetParsed = url.parse(targetUrl!);
         const forwardHeaders = buildForwardHeaders(
           ctx.headers,
           targetParsed.host,
@@ -1273,7 +1273,7 @@ export function createProxyHandler(
                       source,
                       provider: captureProvider,
                       apiFormat: captureApiFormat,
-                      targetUrl,
+                       targetUrl: targetUrl || '',
                       ctx,
                       originalBody: bodyJson,
                       reqBytes,
@@ -1339,7 +1339,7 @@ export function createProxyHandler(
                         source,
                         provider: captureProvider,
                         apiFormat: captureApiFormat,
-                        targetUrl,
+                         targetUrl: targetUrl || '',
                         ctx: ctx,
                         originalBody: bodyJson,
                         reqBytes,
@@ -1464,13 +1464,24 @@ export function createProxyHandler(
                           const fallbackProvider = fallbackConfig.fallbackProvider;
                           const fallbackModel = fallbackConfig.fallbackModel;
                           
-                          // Update the provider in the context to use fallback
-                          // This will cause doForward to redirect to the fallback provider
-                          currentCtx.provider = fallbackProvider as Provider;
-                          
-                          // Mark that we've attempted fallback
-                          fallbackAttempted = true;
-                          fallbackRetried = true;
+                           // Update the provider in the context to use fallback
+                           // This will cause doForward to redirect to the fallback provider
+                           currentCtx.provider = fallbackProvider as Provider;
+                           
+                           // Also update targetUrl to point to the fallback provider's upstream
+                           // Construct the new targetUrl using the fallback provider's upstream
+                           const fallbackUpstream = opts.upstreams?.[fallbackProvider as keyof typeof opts.upstreams];
+                           if (fallbackUpstream && targetUrl) {
+                             // Parse the original targetUrl to preserve path and query
+                             const originalUrl = new URL(targetUrl);
+                             const fallbackUrl = new URL(fallbackUpstream);
+                             // Replace the origin with the fallback upstream, keep path and query
+                             targetUrl = `${fallbackUrl.origin}${originalUrl.pathname}${originalUrl.search}`;
+                           }
+                           
+                           // Mark that we've attempted fallback
+                           fallbackAttempted = true;
+                           fallbackRetried = true;
                           
                           // Activate fallback in session manager for future requests
                           opts.sessionManager.activateFallback(
