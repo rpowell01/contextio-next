@@ -468,6 +468,16 @@ function settingsToRow(settings: Partial<Settings>): Omit<SettingsRow, "id" | "c
 	// Merge with defaults to ensure all required fields are present
 	const merged: Settings = { ...DEFAULT_SETTINGS, ...settings };
 
+	// Migration: strip legacy fallbackProvider from stored settings
+	const fallbackProviders: Record<Provider, FallbackProviderConfig> = { ...merged.fallbackProviders };
+	for (const provider of Object.keys(fallbackProviders) as Provider[]) {
+		const fp = fallbackProviders[provider];
+		if (fp && typeof fp === "object") {
+			delete (fp as unknown as Record<string, unknown>).fallbackProvider;
+		}
+	}
+	merged.fallbackProviders = fallbackProviders;
+
 	return {
 		log_dir: merged.logDir,
 		max_sessions: merged.maxSessions,
