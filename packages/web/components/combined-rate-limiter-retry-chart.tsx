@@ -39,7 +39,14 @@ function CustomTooltipContent({ active, payload }: { active?: boolean; payload?:
   // Provider name header
   parts.push(
     <div key="provider" style={{ fontWeight: 600, marginBottom: 4, color: "rgb(var(--color-popover-foreground))" }}>
-      Provider: {p.provider}{p.model ? ` (${p.model})` : ""}
+      Provider: {p.provider}
+      {p.model && p.isFallbackModel ? (
+        <span style={{ color: "rgb(var(--color-destructive))", fontWeight: 600 }}> (FALLBACK: {p.model})</span>
+      ) : p.model ? (
+        <span style={{ color: "inherit" }}> ({p.model})</span>
+      ) : (
+        ""
+      )}
     </div>
   );
 
@@ -140,6 +147,8 @@ interface ProviderData {
   avgTtftMs?: number;
   ttftTotalCaptures?: number;
   model?: string; // Optional model name when tracking by provider+model
+  /** Whether this model is a fallback (same provider fallback) */
+  isFallbackModel?: boolean;
 }
 
 // Color constants for consistent theming across charts
@@ -391,7 +400,7 @@ function CombinedRateLimiterRetryChartComponent({
     });
 
     // Helper to get or create ProviderData for a session/provider/model combination
-    const getOrCreateProviderData = (sessionId: string, provider: string, model?: string) => {
+    const getOrCreateProviderData = (sessionId: string, provider: string, model?: string, isFallbackModel?: boolean) => {
       const sessionMap = sessionProviderMap.get(sessionId)!;
       const key = model ? `${provider}:${model}` : provider;
       let existing = sessionMap.get(key);
@@ -412,6 +421,7 @@ function CombinedRateLimiterRetryChartComponent({
           activeStreamingSessions: 0,
           maxRetries: 0,
           model,
+          isFallbackModel,
         };
         sessionMap.set(key, existing);
       }
@@ -429,7 +439,7 @@ function CombinedRateLimiterRetryChartComponent({
         const totalMaxRequests = bucket.maxTokens; // maxRequests + bufferCapacity
         const requestsInWindow = bucket.requestsInWindow ?? 0;
 
-        const data = getOrCreateProviderData(sessionId, provider, model);
+        const data = getOrCreateProviderData(sessionId, provider, model, !!model);
         data.requestBuckets += 1;
         data.maxRequests += maxRequests;
         data.bufferCapacity += bufferCapacity;
