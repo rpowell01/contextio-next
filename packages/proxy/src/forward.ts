@@ -1448,20 +1448,26 @@ export function createProxyHandler(
                        );
                      }
                    }
-                   if (opts.sessionManager && sessionId) {
-                     const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
-                       sessionId,
-                     );
-                     if (!isAlreadyInFallback) {
-                       const settings = getSettings();
-                       const fallbackConfig =
-                         settings?.fallbackProviders?.[provider as Provider];
-                       if (
-                         fallbackConfig?.enabled &&
-                         fallbackConfig.fallbackModel
-                       ) {
-                         // Check if we've already attempted fallback to prevent infinite loops
-                         if (!fallbackAttempted) {
+                    if (opts.sessionManager && sessionId) {
+                      const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
+                        sessionId,
+                      );
+                      console.error(
+                        `[FALLBACK DEBUG] sessionId=${sessionId} provider=${provider} isAlreadyInFallback=${isAlreadyInFallback} sessionManager=${!!opts.sessionManager}`,
+                      );
+                      if (!isAlreadyInFallback) {
+                        const settings = getSettings();
+                        const fallbackConfig =
+                          settings?.fallbackProviders?.[provider as Provider];
+                        console.error(
+                          `[FALLBACK DEBUG] settings=${!!settings} fallbackConfig=${JSON.stringify(fallbackConfig)} provider=${provider}`,
+                        );
+                        if (
+                          fallbackConfig?.enabled &&
+                          fallbackConfig.fallbackModel
+                        ) {
+                          // Check if we've already attempted fallback to prevent infinite loops
+                          if (!fallbackAttempted) {
                            // Fall back to a different model on the SAME provider
                            // (API keys are sent per-request in headers, so we must
                            // keep the same provider and just change the model)
