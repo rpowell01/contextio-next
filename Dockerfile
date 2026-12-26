@@ -151,4 +151,8 @@ RUN chown node:node /app/logger-plugin.js /app/redact-plugin.js /app/rate-limite
 USER node
 EXPOSE 4040
 
+# Healthcheck: verify the proxy is responding on its port
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD node -e "require('http').get('http://localhost:4040/', res => process.exit(res.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
+
 CMD ["/app/start.sh"]
