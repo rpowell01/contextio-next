@@ -207,7 +207,13 @@ export function createProxy(
     sessionManager,
   });
 
-  const adminHandler = createAdminHandler({ plugins: effectivePlugins, logTraffic, startTime, oidc: resolved.oidc });
+  const adminHandler = createAdminHandler({
+    plugins: effectivePlugins,
+    logTraffic,
+    startTime,
+    oidc: resolved.oidc,
+    sessionManager,
+  });
 
   const authHandler = resolved.oidc
     ? createAuthHandler({

@@ -671,6 +671,8 @@ export interface RateLimiterBucketState {
   provider?: string;
   /** Session ID extracted from key */
   sessionId?: string;
+  /** Fallback model in use (same provider fallback) */
+  model?: string;
 }
 
 /**

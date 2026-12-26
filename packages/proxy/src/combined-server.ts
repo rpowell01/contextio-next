@@ -9,6 +9,7 @@
 
 import http from "node:http";
 import type { ProxyConfig, ProxyPlugin } from "@contextio/core";
+import { SessionManager } from "@contextio/core";
 import { upsertRedactionMetadata } from "@contextio/core/db";
 import { lookup } from "mime-types";
 import { resolveConfig } from "./config.js";
@@ -178,6 +179,10 @@ export function createCombinedProxy(
   const plugins: ProxyPlugin[] = config?.plugins ?? [];
   const logTraffic = !!config?.logTraffic;
 
+  // Session-level fallback state tracker, shared across all requests handled
+  // by this proxy instance.
+  const sessionManager: SessionManager = new SessionManager();
+
   const startTime = Date.now();
 
   // Static file serving for Next.js assets (fallback if Next.js handler fails)
@@ -239,7 +244,7 @@ export function createCombinedProxy(
     providers: resolved.providers,
   });
 
-  const adminHandler = createAdminHandler({ plugins, logTraffic, startTime, oidc: resolved.oidc });
+  const adminHandler = createAdminHandler({ plugins, logTraffic, startTime, oidc: resolved.oidc, sessionManager });
 
   const authHandler = resolved.oidc
     ? createAuthHandler({

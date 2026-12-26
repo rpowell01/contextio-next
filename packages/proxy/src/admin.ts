@@ -43,6 +43,8 @@ export interface AdminOptions {
   logTraffic: boolean;
   startTime: number;
   oidc: OidcProviderConfig | null;
+  /** Session manager for looking up per-session fallback model info */
+  sessionManager?: import("@contextio/core").SessionManager;
 }
 
 export interface ProxyStatus {
@@ -290,7 +292,7 @@ function mapProviderToResponse(p: MergedProvider): ProviderResponse {
 }
 
 export function createAdminHandler(options: AdminOptions): http.RequestListener {
-  const { plugins, logTraffic, startTime, oidc } = options;
+  const { plugins, logTraffic, startTime, oidc, sessionManager } = options;
   let sessionCount = 0;
 
   // Track active sessions (simplified - in reality you'd track from plugin state)
@@ -655,6 +657,15 @@ export function createAdminHandler(options: AdminOptions): http.RequestListener 
                   }
                 }
 
+                // Look up fallback model for this session from session manager
+                let model: string | undefined;
+                if (sessionManager && sessionId && sessionId !== "all") {
+                  const session = sessionManager.getSession(sessionId);
+                  if (session?.isFallbackActive && session.fallbackModel) {
+                    model = session.fallbackModel;
+                  }
+                }
+
                 return {
                   key: b.key,
                   tokens: b.tokens,
@@ -664,6 +675,7 @@ export function createAdminHandler(options: AdminOptions): http.RequestListener 
                   provider,
                   sessionId,
                   requestsInWindow: b.requestsInWindow,
+                  model,
                 };
               }),
               totalBuckets: buckets.length,
