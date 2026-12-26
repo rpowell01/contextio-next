@@ -4,36 +4,69 @@ layout: doc
 
 # Fallback Provider
 
-Detects failure responses and automatically retries them — first on the same provider using exponential backoff, then on a configured fallback provider. Works for both streaming (SSE) and non-streaming responses.
+Detects failure responses and automatically falls back to a configured model on the **same provider**. Works for both streaming (SSE) and non-streaming responses.
 
 ## Overview
 
 When a provider returns a failure response (HTTP status code >= 400), the proxy:
 
 1. **Detects** failures using `detectRateLimit()` — checks HTTP 429 status, `rate_limit_error` error types, and provider-specific error patterns (Anthropic/OpenAI)
-2. **Retries** the request on the **same provider** using exponential backoff with jitter (retry plugin)
-3. **Activates cross-provider fallback** for subsequent requests in the same session — routing them to the configured fallback provider's upstream automatically
-4. **Injects** `x-contextio-failed`, `x-contextio-rate-limited`, and `x-contextio-retry-after` headers into proxied responses
+2. **Retries** the request on the **same provider and same model** using exponential backoff with jitter (retry plugin)
+3. **Activates model-only fallback** — if all retries are exhausted, the proxy switches to a configured fallback model on the **same provider** for the current session
+4. **Subsequent requests** in the same session automatically use the fallback model
+5. **Injects** `x-contextio-failed`, `x-contextio-rate-limited`, and `x-contextio-retry-after` headers into proxied responses
 
 ```
-Request 1 → Primary Provider → Failed? ──Yes──► Retry (backoff, same provider)
+Request 1 → Primary Model → Failed? ──Yes──► Retry (backoff, same provider/model)
                                        │              │
                                        │              No ──► Return to client
                                        │
                                        No ──► Return to client
                                        │
-                                       All retries exhausted ──► Activate fallback for session
-
-Request 2+ (same session) → Fallback Provider (automatic routing)
+                                       All retries exhausted ──► Activate fallback model
+                                                                │
+Request 2+ (same session) → Fallback Model (automatic routing)
 ```
 
-> **Cross-provider fallback is automatically implemented**. When the primary provider fails, the proxy automatically routes subsequent requests in the same session to the configured fallback provider. No client-side logic is needed.
+> **Model-only fallback is automatic and session-scoped.** When the primary model fails, the proxy switches to the configured fallback model on the **same provider** for all subsequent requests in that session. API keys are sent per-request in headers, so the provider cannot change — only the model changes. No client-side logic is needed.
 
-## Configuration Options
+## Configuration
+
+### Settings UI
+
+Navigate to **Settings → Fallback Model Configuration** in the web UI. For each provider, configure:
+
+| Field | Description |
+|-------|-------------|
+| `enabled` | Whether fallback is enabled for this provider |
+| `fallbackModel` | The model to use when falling back (must be on the same provider) |
+
+> **Note:** The `fallbackProvider` field from previous versions is **deprecated and ignored**. Fallback is now model-only within the same provider. The `fallbackProvider` field is automatically stripped from stored settings on save.
+
+### Settings JSON Format
+
+```json
+{
+  "fallbackProviders": {
+    "nvidia": {
+      "enabled": true,
+      "fallbackModel": "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    },
+    "anthropic": {
+      "enabled": true,
+      "fallbackModel": "claude-3-5-sonnet"
+    },
+    "openai": {
+      "enabled": false,
+      "fallbackModel": ""
+    }
+  }
+}
+```
 
 ### Environment Variables
 
-| Variable | Default | Description |
+<|end|> Variable | Default | Description |
 |----------|---------|-------------|
 | `CONTEXTIO_ENABLE_RATE_LIMITER` | `true` | Master switch for rate limiter + retry |
 | `CONTEXTIO_RATE_LIMIT_<PROVIDER>_MAX_REQUESTS` | `60` | Max requests per window per provider |
@@ -45,142 +78,37 @@ Request 2+ (same session) → Fallback Provider (automatic routing)
 | `CONTEXTIO_RETRY_JITTER_FACTOR` | `0.1` | Randomization factor (0-1) |
 | `CONTEXTIO_RETRY_RETRYABLE_STATUS_CODES` | `429,500,502,503,504` | Retryable HTTP status codes |
 
-### Provider Selection Order
-
-The proxy classifies requests to a single provider using detection heuristics (path, headers, auth patterns). When the primary provider fails, **automatic cross-provider fallback** routes subsequent requests in the same session to the configured fallback provider.
-
-The detection order in `routing.ts` is:
-
-1. Custom providers (via `baseUrlOverrideHeader`)
-2. ChatGPT backend (`/api/`, `/backend-api/`, `/codex/`)
-3. Anthropic Messages API (`/v1/messages`)
-4. Vertex AI
-5. Gemini
-6. NVIDIA (header or token prefix)
-7. OpenRouter, Kilo, OpenAI (headers)
-8. OpenAI (path patterns and auth patterns)
-9. Unknown (catch-all)
-
-The proxy handles cross-provider fallback automatically for subsequent requests in the same session. Client-side logic is not required but can be used for additional strategies (see [Cross-Provider Fallback](#cross-provider-fallback)).
-
-### Per-Provider Rate Limit Overrides
-
-```bash
-# Stricter limits for primary provider
-CONTEXTIO_RATE_LIMIT_ANTHROPIC_MAX_REQUESTS=30
-CONTEXTIO_RATE_LIMIT_ANTHROPIC_WINDOW_MS=60000
-CONTEXTIO_RATE_LIMIT_ANTHROPIC_BUFFER=5
-
-# More generous limits for fallback provider
-CONTEXTIO_RATE_LIMIT_OPENAI_MAX_REQUESTS=200
-CONTEXTIO_RATE_LIMIT_OPENAI_WINDOW_MS=60000
-CONTEXTIO_RATE_LIMIT_OPENAI_BUFFER=50
-```
-
-### Programmatic Configuration
-
-```typescript
-import { createProxy, createRetryPlugin, createRateLimiterPlugin } from '@contextio/proxy';
-
-const retry = createRetryPlugin({
-  maxAttempts: 3,
-  baseDelayMs: 500,
-  maxDelayMs: 30000,
-  jitterFactor: 0.1,
-  retryableStatusCodes: [429, 500, 502, 503, 504],
-  providerOverrides: {
-    anthropic: { maxAttempts: 5, baseDelayMs: 1000 },  // More retries for primary
-    openai:    { maxAttempts: 3, baseDelayMs: 500 },    // Standard for secondary
-  },
-  onRetry: (attempt, error, delay, request) => {
-    console.log(`Provider ${request.provider} rate limited, retry ${attempt} after ${delay}ms`);
-  },
-  onRetryExhausted: (error, request) => {
-    console.error(`Provider ${request.provider} exhausted all retries`);
-    // Cross-provider fallback is handled automatically by the proxy.
-    // This hook is available for custom logic if needed.
-  },
-});
-
-const rateLimiter = createRateLimiterPlugin({
-  defaults: { maxRequests: 60, windowMs: 60_000, bufferCapacity: 10 },
-  providers: {
-    anthropic: { maxRequests: 30, windowMs: 60_000, bufferCapacity: 5 },
-    openai:    { maxRequests: 200, windowMs: 60_000, bufferCapacity: 50 },
-  },
-  onRateLimited: (ctx, retryAfterMs) => {
-    console.log(`Rate limited on ${ctx.provider}, retry after ${retryAfterMs}ms`);
-  },
-});
-
-const proxy = createProxy({
-  port: 4040,
-  plugins: [rateLimiter, retry],
-});
-```
-
 ## Behavior Patterns
 
 ### 1. Same-Provider Retry (Default)
 
-When a provider returns any HTTP failure response (status code >= 400) or a `rate_limit_error`, the retry plugin retries the request on the **same provider** with exponential backoff. This handles transient failures where waiting briefly allows the request to succeed.
+When a provider returns any HTTP failure response (status code >= 400) or a `rate_limit_error`, the retry plugin retries the request on the **same provider and same model** with exponential backoff. This handles transient failures where waiting briefly allows the request to succeed.
 
 ```
 Attempt 1: HTTP 500 → wait 500ms → Attempt 2: HTTP 429 → wait 1000ms → Attempt 3: success
 ```
 
-### 2. Streaming Response Fallback
+### 2. Model-Only Fallback (Automatic)
 
-For streaming (SSE) responses, failure detection works on the buffered SSE body. The proxy detects `rate_limit_error` events in the stream and can trigger retry before the stream completes.
+If all retries are exhausted and fallback is enabled for the provider, the proxy activates model-only fallback:
+
+1. The session is marked as in fallback mode
+2. The request is immediately re-issued with the configured fallback model
+3. All subsequent requests in the same session automatically use the fallback model
+4. If the fallback model also fails, the error is returned (no further retry)
 
 ```
-Stream: data: {...} → data: {"error": {"type": "rate_limit_error"}} → detect → retry
+Request 1: HTTP 404 → retry (backoff) → exhausted → activate fallback → retry with fallback model → success
+Request 2: uses fallback model automatically → success
+Request 3: uses fallback model automatically → success
 ```
 
-### 3. Additional Client-Side Fallback (Optional)
+### 3. Streaming Response Fallback
 
-The proxy automatically handles cross-provider fallback for subsequent requests in the same session. For more complex scenarios (e.g., trying multiple fallback providers in sequence), you can implement additional client-side logic:
+For streaming (SSE) responses, failure detection works on the buffered SSE body. The proxy detects `rate_limit_error` events in the stream and can trigger retry (and fallback) before the stream completes.
 
-**Option A: Client-side fallback** — Client respects `x-contextio-failed` and `x-contextio-rate-limited` headers and tries the next provider:
-
-```typescript
-async function fetchWithFallback(url, body, providers) {
-  for (const provider of providers) {
-    const response = await fetch(`${provider.baseUrl}${url}`, {
-      method: 'POST',
-      headers: { ...headers, 'x-contextio-provider': provider.id },
-      body: JSON.stringify(body),
-    });
-
-    const isRateLimited = response.headers.get('x-contextio-rate-limited') === 'true';
-    if (isRateLimited || response.status === 429) {
-      const retryAfter = response.headers.get('x-contextio-retry-after');
-      console.log(`Rate limited on ${provider.id}, retry after ${retryAfter}ms`);
-      continue; // Try next provider
-    }
-
-    if (response.ok) return response;
-  }
-
-  throw new Error('All providers rate limited or unavailable');
-}
 ```
-
-**Option B: Custom plugin** — Implement a proxy plugin that intercepts 429 responses and re-issues to a fallback provider:
-
-```typescript
-const fallbackPlugin = {
-  name: 'fallback-provider',
-  async onResponse(ctx) {
-    if (ctx.status === 429 && ctx.provider === 'anthropic') {
-      // Re-issue to OpenAI fallback
-      ctx.provider = 'openai';
-      ctx.apiFormat = 'chat-completions';
-      // ... modify target URL and body as needed
-    }
-    return ctx;
-  },
-};
+Stream: data: {...} → data: {"error": {"type": "rate_limit_error"}} → detect → retry → fallback
 ```
 
 ### 4. Rate Limit Headers
@@ -189,7 +117,8 @@ When rate limiting is detected, the proxy injects these headers into the respons
 
 | Header | When Set | Example Value |
 |--------|----------|---------------|
-| `x-contextio-rate-limited` | Rate limit detected in response | `"true"` |
+| `x-contextio-failed` | Primary provider returned failure (status >= 400) | `"true"` |
+| `x-contextio-rate-limited` | Rate limit detected in response (HTTP 429 or provider-specific) | `"true"` |
 | `x-contextio-retry-after` | Rate limit detected + Retry-After header present | `"30000"` (ms) |
 
 ## API Changes
@@ -254,114 +183,52 @@ interface RateLimitDetection {
 }
 ```
 
-### New Response Headers
+### Session Manager Integration
 
-| Header | When Set | Example Value |
-|--------|----------|---------------|
-| `x-contextio-failed` | Primary provider returned failure (status >= 400) | `"true"` |
-| `x-contextio-rate-limited` | Rate limit detected in response (HTTP 429 or provider-specific) | `"true"` |
-| `x-contextio-retry-after` | Rate limit detected + Retry-After header present | `"30000"` (ms) |
-
-These headers are added to both non-streaming (buffered) and streaming (buffered-for-retry) response paths in `forward.ts`.
-
-## Examples
-
-### Example 1: Primary + Secondary Provider Setup
-
-Configure Anthropic as primary (stricter limits) and OpenAI as secondary (more generous limits). Clients implement fallback by respecting rate limit headers:
-
-```bash
-# Primary: Anthropic - stricter rate limits
-CONTEXTIO_RATE_LIMIT_ANTHROPIC_MAX_REQUESTS=30
-CONTEXTIO_RATE_LIMIT_ANTHROPIC_WINDOW_MS=60000
-CONTEXTIO_RATE_LIMIT_ANTHROPIC_BUFFER=5
-
-# Secondary: OpenAI - more generous limits
-CONTEXTIO_RATE_LIMIT_OPENAI_MAX_REQUESTS=200
-CONTEXTIO_RATE_LIMIT_OPENAI_WINDOW_MS=60000
-CONTEXTIO_RATE_LIMIT_OPENAI_BUFFER=50
-
-# Retry: 5 attempts for primary, 3 for secondary
-CONTEXTIO_RETRY_PROVIDER_OVERRIDES='{
-  "anthropic": { "maxAttempts": 5, "baseDelayMs": 1000 },
-  "openai":    { "maxAttempts": 3, "baseDelayMs": 500 }
-}'
-```
-
-**Behavior:**
-1. Request goes to Anthropic (matched by path `/v1/messages` or header `anthropic-version`)
-2. If Anthropic rate limits → retry up to 5 times with 1s base delay (same provider)
-3. If all retries exhausted → return 429 with `x-contextio-rate-limited: true` to client
-4. Client respects headers and retries on OpenAI if desired
-
-### Example 2: Disabling Fallback (Same-Provider Only)
-
-To only retry on the same provider without any fallback behavior:
-
-```bash
-# Disable rate limiter entirely (also disables retry)
-CONTEXTIO_ENABLE_RATE_LIMITER=false
-
-# Or set very high limits to effectively disable per-provider
-CONTEXTIO_RATE_LIMIT_OPENAI_MAX_REQUESTS=10000
-CONTEXTIO_RATE_LIMIT_OPENAI_WINDOW_MS=100
-CONTEXTIO_RATE_LIMIT_OPENAI_BUFFER=0
-```
-
-### Example 3: Client-Side Fallback Handling
-
-Client respects the new rate limit headers and implements its own fallback:
+The `SessionManager` tracks per-session fallback state:
 
 ```typescript
-async function fetchWithFallback(url, body, providers) {
-  for (const provider of providers) {
-    const response = await fetch(`${provider.baseUrl}${url}`, {
-      method: 'POST',
-      headers: { ...headers, 'x-contextio-provider': provider.id },
-      body: JSON.stringify(body),
-    });
+import { SessionManager } from '@contextio/core';
 
-    if (response.headers.get('x-contextio-rate-limited') === 'true' || response.status === 429) {
-      const retryAfter = response.headers.get('x-contextio-retry-after');
-      console.log(`Rate limited on ${provider.id}, retry after ${retryAfter}ms`);
-      continue;
-    }
+const sessionManager = new SessionManager();
 
-    if (response.ok) return response;
-  }
+// Check if session is in fallback mode
+const isFallback = sessionManager.isFallbackActive(sessionId);
 
-  throw new Error('All providers rate limited or unavailable');
+// Get session state
+const session = sessionManager.getSession(sessionId);
+if (session?.isFallbackActive) {
+  console.log(`Using fallback model: ${session.fallbackModel}`);
 }
-```
-
-### Example 4: Programmatic Rate Limit Detection
-
-```typescript
-import { detectRateLimit, isRateLimited } from '@contextio/core';
-
-// Check a non-streaming response
-const result = detectRateLimit({
-  status: proxyRes.statusCode,
-  headers: proxyRes.headers,
-  body: respBody,
-});
-
-if (result.isRateLimited) {
-  console.log(`Reason: ${result.reason}`);
-  console.log(`Provider: ${result.provider ?? 'unknown'}`);
-  if (result.retryAfter) {
-    console.log(`Retry after: ${result.retryAfter}ms`);
-  }
-}
-
-// Check a streaming response (SSE body)
-const isStreamRateLimited = isRateLimited({
-  status: 200,
-  body: streamBody, // SSE text containing rate_limit_error
-});
 ```
 
 ## Troubleshooting
+
+### Scenario: Fallback Not Triggering
+
+**Symptoms:** Provider returns 404/500 but no fallback occurs.
+
+| Cause | Check | Fix |
+|-------|-------|-----|
+| Fallback not enabled | Settings UI | Enable fallback for the provider |
+| No fallback model configured | Settings UI | Set a fallback model (same provider) |
+| Session manager not wired | Server startup logs | Verify `sessionManager` is passed to `createProxyHandler` |
+| Fallback already active | Debug logs | Check if `isAlreadyInFallback=true` — subsequent failures don't retry again |
+
+### Scenario: Fallback Model Also Failing
+
+**Symptoms:** First fallback succeeds but subsequent requests still fail.
+
+**Explanation:** Once fallback is activated, all requests use the fallback model. If the fallback model also fails, the error is returned without further retry. Check:
+- Is the fallback model name correct?
+- Does the API key have access to the fallback model?
+- Is the fallback model available on the provider?
+
+### Scenario: Settings Still Show Legacy `fallbackProvider`
+
+**Symptoms:** Debug logs show `fallbackProvider: "kilo"` in stored settings.
+
+**Explanation:** This is legacy data from before the model-only fallback change. The `fallbackProvider` field is **ignored** by the current code — only `fallbackModel` matters. The field is automatically stripped from stored settings on the next save. You can safely ignore it.
 
 ### Scenario: All Requests Returning 429
 
@@ -374,38 +241,6 @@ const isStreamRateLimited = isRateLimited({
 | Retry storm | `CONTEXTIO_RETRY_MAX_ATTEMPTS` too high | Reduce to 2-3, add jitter |
 | Buffer too small | `CONTEXTIO_RATE_LIMIT_*_BUFFER` | Increase to 10-50 for burst traffic |
 
-### Scenario: Fallback Not Triggering on Non-429 Errors
-
-**Symptoms:** Provider returns HTTP 500/502/503 but no retry/fallback occurs.
-
-**Explanation:** The proxy now triggers fallback on **any** failure response (status >= 400), not just 429. If you're seeing failures without retries, check:
-
-| Cause | Check | Fix |
-|-------|-------|-----|
-| Retry plugin not loaded | Server startup logs | Verify retry plugin is loaded |
-| Status code not in retryable list | `CONTEXTIO_RETRY_RETRYABLE_STATUS_CODES` | Ensure 500, 502, 503 are included |
-| Rate limiter disabled | `CONTEXTIO_ENABLE_RATE_LIMITER` | Set to `true` |
-
-### Scenario: Retry Never Triggers on 429
-
-**Symptoms:** Provider returns 429 but no retry attempt is made.
-
-| Cause | Check | Fix |
-|-------|-------|-----|
-| Rate limiter disabled | `CONTEXTIO_ENABLE_RATE_LIMITER` | Set to `true` |
-| 429 not in retryable codes | `CONTEXTIO_RETRY_RETRYABLE_STATUS_CODES` | Ensure `429` is included |
-| Retry plugin not loaded | Server startup logs | Verify retry plugin is loaded |
-
-### Scenario: Streaming Response Not Detected as Failed
-
-**Symptoms:** SSE stream contains error but proxy doesn't detect it.
-
-| Cause | Check | Fix |
-|-------|-------|-----|
-| Buffer overflow | Stream buffer exceeded 10MB | Increase `maxResponseBufferSize` |
-| Non-JSON error format | Raw text detection | Keywords still matched in raw body |
-| Rate limiter disabled | `CONTEXTIO_ENABLE_RATE_LIMITER` | Set to `true` |
-
 ### Scenario: High Latency from Retries
 
 **Symptoms:** Requests take seconds due to retry backoff.
@@ -416,74 +251,25 @@ const isStreamRateLimited = isRateLimited({
 | Too many attempts | `CONTEXTIO_RETRY_MAX_ATTEMPTS` | Reduce to 2-3 |
 | No jitter | `CONTEXTIO_RETRY_JITTER_FACTOR` | Set to 0.1-0.2 to spread retries |
 
-### Scenario: Cross-Provider Fallback Not Working
-
-**Symptoms:** Primary provider fails, but request isn't retried on a different provider.
-
-**Explanation:** Cross-provider fallback is **not automatically implemented** by the proxy. The retry plugin only retries on the same provider.
-
-**Fix:** Implement client-side fallback (see Example 3) or a custom proxy plugin (see Option B in Cross-Provider Fallback).
-
-### Scenario: Rate Limit Headers Not Present
-
-**Symptoms:** `x-contextio-rate-limited` header missing from response.
-
-| Cause | Check | Fix |
-|-------|-------|-----|
-| Response not buffered | Non-streaming responses only | Headers added to buffered path; streaming direct-passthrough may not include them |
-| Rate limit not detected | Detection rules | Verify body contains rate limit keywords or status is 429 |
-
-## Monitoring
-
-### Web UI
-
-Navigate to **Metrics → Rate Limiter** to view:
-- Active buckets per (session, provider)
-- Tokens remaining per bucket
-- Upstream 429 counts per provider
-- Queue depths
-
-### Programmatic Metrics
-
-```typescript
-const rateLimiter = createRateLimiterPlugin({
-  onRateLimited: (ctx, retryAfterMs) => {
-    metrics.increment('rate_limited', { provider: ctx.provider });
-    metrics.histogram('retry_after_ms', retryAfterMs);
-  },
-});
-
-const retry = createRetryPlugin({
-  onRetryExhausted: (error, request) => {
-    metrics.increment('retry_exhausted', { provider: request.provider });
-  },
-});
-```
-
-### Log Output
-
-```
-[RATE-LIMIT] Anthropic bucket exhausted, retry after 45000ms
-[RETRY] Attempt 1/3 after 523ms: HTTP 429 (anthropic)
-[RETRY] Attempt 2/3 after 1045ms: HTTP 429 (anthropic)
-[RETRY] Attempt 3/3 after 2090ms: HTTP 429 (anthropic)
-[RETRY] All retries exhausted for anthropic
-```
-
 ## Disabling Fallback
+
+To disable fallback for a specific provider, set `enabled: false` in settings:
+
+```json
+{
+  "fallbackProviders": {
+    "nvidia": {
+      "enabled": false,
+      "fallbackModel": ""
+    }
+  }
+}
+```
 
 To disable rate limiting and retry entirely:
 
 ```bash
 CONTEXTIO_ENABLE_RATE_LIMITER=false
-```
-
-To disable per-provider (set effectively unlimited):
-
-```bash
-CONTEXTIO_RATE_LIMIT_OPENAI_MAX_REQUESTS=10000
-CONTEXTIO_RATE_LIMIT_OPENAI_WINDOW_MS=100
-CONTEXTIO_RATE_LIMIT_OPENAI_BUFFER=0
 ```
 
 ## Related Documentation
