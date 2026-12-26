@@ -1432,7 +1432,7 @@ export function createProxyHandler(
                   headers: proxyRes.headers as HeaderMap,
                   body: respBody,
                 });
-                const rateLimitHeaders: HeaderMap = {};
+                 const rateLimitHeaders: HeaderMap = {};
                 // Activate session-level fallback on any failure response (status >= 400)
                 const isFailure = proxyRes.statusCode && proxyRes.statusCode >= 400;
                 let fallbackRetried = false;
@@ -1448,6 +1448,9 @@ export function createProxyHandler(
                        );
                      }
                    }
+                   console.error(
+                     `[FALLBACK DEBUG] isFailure=true statusCode=${proxyRes.statusCode} provider=${provider} sessionId=${sessionId} sessionManager=${!!opts.sessionManager} sessionIdPresent=${!!sessionId}`,
+                   );
                     if (opts.sessionManager && sessionId) {
                       const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
                         sessionId,
