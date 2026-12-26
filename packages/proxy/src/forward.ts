@@ -1407,11 +1407,11 @@ export function createProxyHandler(
                             );
                             
                             // Modify the model in the request body and re-issue
-                            let modifiedBody: Record<string, unknown>;
+                            let modifiedBody: JsonValue;
                             if (currentCtx.body && typeof currentCtx.body === "object" && !Array.isArray(currentCtx.body)) {
-                              modifiedBody = { ...currentCtx.body, model: fallbackModel };
+                              modifiedBody = { ...(currentCtx.body as Record<string, JsonValue>), model: fallbackModel } as JsonValue;
                             } else {
-                              modifiedBody = { model: fallbackModel };
+                              modifiedBody = { model: fallbackModel } as JsonValue;
                             }
                             
                             // Create new body buffer with fallback model
@@ -1512,14 +1512,14 @@ export function createProxyHandler(
                              }
                              
                               // Modify the model in the request body
-                              let modifiedBody: Record<string, unknown>;
+                              let modifiedBody: JsonValue;
                               if (bodyJson && typeof bodyJson === "object" && !Array.isArray(bodyJson)) {
                                 bodyJson.model = fallbackModel;
                                 modifiedBody = bodyJson;
                               } else if (currentCtx.body && typeof currentCtx.body === "object" && !Array.isArray(currentCtx.body)) {
-                                modifiedBody = { ...currentCtx.body, model: fallbackModel };
+                                modifiedBody = { ...(currentCtx.body as Record<string, JsonValue>), model: fallbackModel } as JsonValue;
                               } else {
-                                modifiedBody = { model: fallbackModel };
+                                modifiedBody = { model: fallbackModel } as JsonValue;
                               }
                               
                               // Always create a new body buffer with the fallback model
