@@ -423,12 +423,13 @@ function CombinedRateLimiterRetryChartComponent({
       rateLimiterMetrics.buckets.forEach((bucket) => {
         const provider = bucket.provider ?? "unknown";
         const sessionId = bucket.sessionId ?? "all";
+        const model = bucket.model;
         const maxRequests = bucket.maxTokens - bucket.bufferCapacity;
         const bufferCapacity = bucket.bufferCapacity;
         const totalMaxRequests = bucket.maxTokens; // maxRequests + bufferCapacity
         const requestsInWindow = bucket.requestsInWindow ?? 0;
 
-        const data = getOrCreateProviderData(sessionId, provider);
+        const data = getOrCreateProviderData(sessionId, provider, model);
         data.requestBuckets += 1;
         data.maxRequests += maxRequests;
         data.bufferCapacity += bufferCapacity;
