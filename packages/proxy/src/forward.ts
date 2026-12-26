@@ -1380,10 +1380,12 @@ export function createProxyHandler(
                        }
                      }
                      console.error('[FALLBACK DEBUG] opts.sessionManager:', !!opts.sessionManager, 'sessionId:', sessionId);
-                    if (opts.sessionManager && sessionId) {
-                       const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
-                         sessionId,
-                       );
+                   console.error('[FALLBACK DEBUG] isFailure=', isFailure, 'sessionId=', sessionId, 'opts.sessionManager=', !!opts.sessionManager);
+                   if (opts.sessionManager && sessionId) {
+                     const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
+                       sessionId,
+                     );
+                     console.error('[FALLBACK DEBUG] isAlreadyInFallback=', isAlreadyInFallback);
                        if (!isAlreadyInFallback) {
                          const settings = getSettings();
                          const fallbackConfig =
