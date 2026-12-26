@@ -29,11 +29,9 @@ export interface SessionFallbackState {
 	primaryProvider: Provider;
 	/** Provider currently handling requests for this session. */
 	activeProvider: Provider;
-	/** Whether fallback is currently active (activeProvider differs from primaryProvider). */
+	/** Whether fallback is currently active (a fallback model is in use). */
 	isFallbackActive: boolean;
-	/** The fallback provider in use (null when not in fallback). */
-	fallbackProvider: Provider | null;
-	/** Model to use when falling back to the fallback provider. */
+	/** Model to use when falling back on the same provider. */
 	fallbackModel: string;
 	/** History of provider switches in this session. */
 	switchHistory: ProviderSwitchRecord[];
@@ -68,7 +66,6 @@ function createSessionState(
 		primaryProvider,
 		activeProvider: primaryProvider,
 		isFallbackActive: false,
-		fallbackProvider: null,
 		fallbackModel: "",
 		switchHistory: [],
 		createdAt: now,
@@ -153,26 +150,23 @@ export class SessionManager {
 	 */
 	activateFallback(
 		sessionId: string,
-		fallbackProvider: Provider,
+		provider: Provider,
 		fallbackModel: string,
 		reason: string,
 	): SessionFallbackState {
-		const state = this.getOrCreateSession(sessionId, fallbackProvider);
+		const state = this.getOrCreateSession(sessionId, provider);
 		const wasInFallback = state.isFallbackActive;
-		const previousProvider = state.activeProvider;
 
 		state.isFallbackActive = true;
-		state.fallbackProvider = fallbackProvider;
 		state.fallbackModel = fallbackModel;
-		state.activeProvider = fallbackProvider;
 		state.lastActivity = this.now();
 
-		if (!wasInFallback || previousProvider !== fallbackProvider) {
+		if (!wasInFallback) {
 			state.switchHistory.push({
-				provider: fallbackProvider,
+				provider,
 				switchedAt: this.now(),
 				reason: wasInFallback
-					? `fallback switch ${previousProvider} -> ${fallbackProvider}: ${reason}`
+					? `fallback to model ${fallbackModel} on ${provider}: ${reason}`
 					: `activated fallback: ${reason}`,
 			});
 		}
@@ -189,16 +183,15 @@ export class SessionManager {
 		const state = this.sessions.get(sessionId);
 		if (!state) return null;
 
-		if (state.isFallbackActive && state.fallbackProvider) {
+		if (state.isFallbackActive) {
 			state.switchHistory.push({
 				provider: state.primaryProvider,
 				switchedAt: this.now(),
-				reason: `reset to primary ${state.primaryProvider} after fallback ${state.fallbackProvider}`,
+				reason: `reset to primary ${state.primaryProvider} after fallback to model ${state.fallbackModel}`,
 			});
 		}
 
 		state.isFallbackActive = false;
-		state.fallbackProvider = null;
 		state.fallbackModel = "";
 		state.activeProvider = state.primaryProvider;
 		state.lastActivity = this.now();
@@ -224,7 +217,7 @@ export class SessionManager {
 			state.switchHistory.push({
 				provider: state.primaryProvider,
 				switchedAt: this.now(),
-				reason: `conversation end: reset fallback ${state.fallbackProvider} -> primary ${state.primaryProvider}`,
+				reason: `conversation end: reset fallback to model ${state.fallbackModel} on primary ${state.primaryProvider}`,
 			});
 		}
 

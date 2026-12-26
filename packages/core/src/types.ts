@@ -386,9 +386,7 @@ export interface StreamingRetryConfig {
 export interface FallbackProviderConfig {
 	/** Whether fallback is enabled for this provider. */
 	enabled: boolean;
-	/** The provider ID to fall back to (must differ from this provider). */
-	fallbackProvider: Provider;
-	/** The model to use when falling back to the fallback provider. */
+	/** The model to use when falling back on the same provider. */
 	fallbackModel: string;
 }
 

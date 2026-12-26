@@ -264,8 +264,8 @@ const SETTING_DESCRIPTIONS: Record<keyof Omit<Settings, "theme">, string> = {
     "Upstream Kilo URL for forwarding. If empty, uses default Kilo endpoint. Requires a proxy restart to apply.",
   upstreamGeminiCodeAssistUrl:
     "Upstream Gemini Code Assist URL for forwarding. If empty, uses default Gemini Code Assist endpoint. Requires a proxy restart to apply.",
-  fallbackProviders:
-    "Configure fallback providers per provider. When enabled, requests fall back to the selected provider if the primary is rate limited or unavailable. Requires a proxy restart to apply.",
+    fallbackProviders:
+      "Configure per-provider fallback model. When enabled, requests fall back to the specified model on the same provider if the primary is rate limited or unavailable. API keys are sent per-request in headers, so the provider cannot change. Requires a proxy restart to apply.",
 };
 
 function SettingBadges({ meta }: { meta: SettingMeta | undefined }) {
@@ -806,16 +806,16 @@ export default function SettingsPage() {
     },
     // Fallback provider configuration per provider
     fallbackProviders: {
-      anthropic: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
-      openai: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
-      chatgpt: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
-      gemini: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
-      geminiCodeAssist: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
-      vertex: { enabled: false, fallbackProvider: "gemini", fallbackModel: "" },
-      nvidia: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
-      openrouter: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
-      kilo: { enabled: false, fallbackProvider: "openai", fallbackModel: "" },
-      unknown: { enabled: false, fallbackProvider: "anthropic", fallbackModel: "" },
+      anthropic: { enabled: false, fallbackModel: "" },
+      openai: { enabled: false, fallbackModel: "" },
+      chatgpt: { enabled: false, fallbackModel: "" },
+      gemini: { enabled: false, fallbackModel: "" },
+      geminiCodeAssist: { enabled: false, fallbackModel: "" },
+      vertex: { enabled: false, fallbackModel: "" },
+      nvidia: { enabled: false, fallbackModel: "" },
+      openrouter: { enabled: false, fallbackModel: "" },
+      kilo: { enabled: false, fallbackModel: "" },
+      unknown: { enabled: false, fallbackModel: "" },
     },
     // Feature flags
     enableLogger: true,
@@ -1638,22 +1638,20 @@ export default function SettingsPage() {
               </div>
             )}
 
-            {/* Fallback Configuration Section */}
+            {/* Fallback Model Configuration Section */}
             <div className="mt-8">
-              <h3 className="font-semibold mb-4">Fallback Provider Configuration</h3>
+              <h3 className="font-semibold mb-4">Fallback Model Configuration</h3>
               <p className="text-xs text-muted-foreground mb-4">
-                Configure fallback providers for each provider. When enabled, requests will fall
-                back to the selected provider if the primary is rate limited or unavailable. The
-                fallback provider must be different from the primary provider.
+                Configure fallback model for each provider. When enabled, requests will fall back
+                to the specified model on the same provider if the primary model is rate limited or
+                unavailable. API keys are sent per-request in headers, so falling back to a different
+                provider is not possible. Use the same provider&apos;s model here.
               </p>
               <div className="space-y-3">
                 {providers.map((provider) => {
                   const fallbackConfig = settings.fallbackProviders?.[provider.id as Provider];
                   const isEnabled = fallbackConfig?.enabled ?? false;
-                  const fallbackProvider = fallbackConfig?.fallbackProvider ?? "";
                   const fallbackModel = fallbackConfig?.fallbackModel ?? "";
-                  const otherProviders = providers.filter((p) => p.id !== provider.id);
-                  const isSelfSelected = fallbackProvider === provider.id;
                   return (
                     <div
                       key={provider.id}
@@ -1672,58 +1670,13 @@ export default function SettingsPage() {
                           disabled={isSettingOverridden("fallbackProviders")}
                         />
                       </div>
-                      <div className="grid gap-4 md:grid-cols-3 items-end">
-                        <div>
-                          <Label
-                            htmlFor={`fallback-provider-${provider.id}`}
-                            className="text-xs font-medium text-muted-foreground block mb-1"
-                          >
-                            Fallback Provider
-                          </Label>
-                          <Select
-                            value={fallbackProvider}
-                            onValueChange={(value) =>
-                              updateFallbackProvider(
-                                provider.id as Provider,
-                                "fallbackProvider",
-                                value,
-                              )
-                            }
-                            disabled={!isEnabled || isSettingOverridden("fallbackProviders")}
-                          >
-                            <SelectTrigger id={`fallback-provider-${provider.id}`}>
-                              <SelectValue placeholder="Select provider" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {otherProviders.map((p) => (
-                                <SelectItem key={p.id} value={p.id}>
-                                  {p.name} ({p.id})
-                                </SelectItem>
-                              ))}
-                              {otherProviders.length === 0 && (
-                                <SelectItem value="" disabled>
-                                  No other providers available
-                                </SelectItem>
-                              )}
-                            </SelectContent>
-                          </Select>
-                          {isSelfSelected && (
-                            <p className="text-xs text-destructive mt-1">
-                              Fallback provider must differ from primary provider
-                            </p>
-                          )}
-                          {!isEnabled && (
-                            <p className="text-xs text-muted-foreground mt-1">
-                              Enable fallback to configure
-                            </p>
-                          )}
-                        </div>
+                      <div className="grid gap-4 md:grid-cols-2 items-end">
                         <div>
                           <Label
                             htmlFor={`fallback-model-${provider.id}`}
                             className="text-xs font-medium text-muted-foreground block mb-1"
                           >
-                            Fallback Model
+                            Fallback Model (same provider)
                           </Label>
                           <Input
                             id={`fallback-model-${provider.id}`}
@@ -1739,7 +1692,7 @@ export default function SettingsPage() {
                             disabled={!isEnabled || isSettingOverridden("fallbackProviders")}
                           />
                           <p className="text-xs text-muted-foreground">
-                            Leave empty to use the fallback provider&apos;s default model
+                            Leave empty to use the provider&apos;s default model on fallback
                           </p>
                         </div>
                       </div>
