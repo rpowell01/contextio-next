@@ -1694,6 +1694,18 @@ export function createProxyHandler(
 
       // Run request plugins, then forward
       let currentCtx: RequestContext = reqCtx;
+
+      // If session is already in fallback mode, replace the model in the request body
+      // so subsequent requests use the fallback model instead of the primary model
+      if (opts.sessionManager && sessionId) {
+        const session = opts.sessionManager.getSession(sessionId);
+        if (session?.isFallbackActive && session.fallbackModel) {
+          if (currentCtx.body && typeof currentCtx.body === "object" && !Array.isArray(currentCtx.body)) {
+            currentCtx.body = { ...(currentCtx.body as Record<string, JsonValue>), model: session.fallbackModel } as JsonValue;
+          }
+        }
+      }
+
       if (hasRequestPlugins) {
         runRequestPlugins(plugins, reqCtx)
           .then((processedCtx) => {
