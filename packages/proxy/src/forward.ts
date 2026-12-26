@@ -861,6 +861,18 @@ export function createProxyHandler(
       // contentEncoding, and the timing/capture variables from the outer scope
       // without threading them through as parameters.
       const doForward = (ctx: RequestContext): void => {
+        // If session is in fallback mode, override the model in the body
+        // so subsequent requests use the fallback model instead of the primary model.
+        // This must be done here (not earlier) because the plugin pipeline
+        // may overwrite the body between reqCtx creation and doForward.
+        if (opts.sessionManager && ctx.sessionId) {
+          const session = opts.sessionManager.getSession(ctx.sessionId);
+          if (session?.isFallbackActive && session.fallbackModel && ctx.body && typeof ctx.body === "object" && !Array.isArray(ctx.body)) {
+            ctx.body = { ...(ctx.body as Record<string, JsonValue>), model: session.fallbackModel } as JsonValue;
+            ctx.rawBody = bodyBuffer;  // Force re-serialization with the modified model (bodyBuffer is outer scope original)
+          }
+        }
+
         // If a plugin modified the body, re-serialize as plain JSON.
         // Otherwise forward the original bytes (possibly still compressed)
         // to avoid needlessly re-encoding what the upstream already sent.
@@ -1694,17 +1706,6 @@ export function createProxyHandler(
 
       // Run request plugins, then forward
       let currentCtx: RequestContext = reqCtx;
-
-      // If session is already in fallback mode, replace the model in the request body
-      // so subsequent requests use the fallback model instead of the primary model
-      if (opts.sessionManager && sessionId) {
-        const session = opts.sessionManager.getSession(sessionId);
-        if (session?.isFallbackActive && session.fallbackModel) {
-          if (currentCtx.body && typeof currentCtx.body === "object" && !Array.isArray(currentCtx.body)) {
-            currentCtx.body = { ...(currentCtx.body as Record<string, JsonValue>), model: session.fallbackModel } as JsonValue;
-          }
-        }
-      }
 
       if (hasRequestPlugins) {
         runRequestPlugins(plugins, reqCtx)
