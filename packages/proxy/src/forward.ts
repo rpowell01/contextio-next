@@ -1502,31 +1502,26 @@ export function createProxyHandler(
                                  (captureId ? (retryPlugin as any)._internal.getRequestBodyJson?.(captureId) : undefined);
                              }
                              
-                             // Modify the model in the request body
-                             if (bodyJson && typeof bodyJson === "object" && !Array.isArray(bodyJson)) {
-                               (bodyJson as Record<string, unknown>).model = fallbackModel;
-                             } else if (currentCtx.body && typeof currentCtx.body === "object" && !Array.isArray(currentCtx.body)) {
-                               (currentCtx.body as Record<string, unknown>).model = fallbackModel;
-                             }
-                             
-                             if (bodyBuffer) {
-                               // Re-serialize body with fallback model
-                               const newBodyBuffer = Buffer.from(
-                                 JSON.stringify(bodyJson ?? currentCtx.body),
-                                 "utf8",
-                               );
-                               // Create new context with fallback model
-                               doForward({
-                                 ...currentCtx,
-                                 rawBody: newBodyBuffer,
-                                 body: bodyJson ?? currentCtx.body,
-                               });
-                               return;
-                             } else {
-                               // No body buffer available, just redirect with current context
-                               doForward(currentCtx);
-                               return;
-                             }
+                              // Modify the model in the request body
+                              let modifiedBody: Record<string, unknown>;
+                              if (bodyJson && typeof bodyJson === "object" && !Array.isArray(bodyJson)) {
+                                bodyJson.model = fallbackModel;
+                                modifiedBody = bodyJson;
+                              } else if (currentCtx.body && typeof currentCtx.body === "object" && !Array.isArray(currentCtx.body)) {
+                                modifiedBody = { ...currentCtx.body, model: fallbackModel };
+                              } else {
+                                modifiedBody = { model: fallbackModel };
+                              }
+                              
+                              // Always create a new body buffer with the fallback model
+                              const newBodyBuffer = Buffer.from(JSON.stringify(modifiedBody), "utf8");
+                              // Create new context with fallback model
+                              doForward({
+                                ...currentCtx,
+                                rawBody: newBodyBuffer,
+                                body: modifiedBody,
+                              });
+                              return;
                            } catch (err) {
                              console.error("Fallback retry setup error:", err);
                              // Fall through to return the original failure
