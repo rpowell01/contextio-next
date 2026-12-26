@@ -93,16 +93,17 @@ Attempt 1: HTTP 500 → wait 500ms → Attempt 2: HTTP 429 → wait 1000ms → A
 If all retries are exhausted and fallback is enabled for the provider, the proxy activates model-only fallback:
 
 1. The session is marked as in fallback mode
-2. The request is immediately re-issued with the configured fallback model
+2. The request is immediately re-issued with the fallback model
 3. All subsequent requests in the same session automatically use the fallback model
 4. If the fallback model also fails, the error is returned (no further retry)
 
 ```
-Request 1: HTTP 404 → retry (backoff) → exhausted → activate fallback → retry with fallback model → success
-Request 2: uses fallback model automatically → success
-Request 3: uses fallback model automatically → success
+Request 1: HTTP 404 → retry (backoff, same model) → exhausted → activate fallback → retry with fallback model → success
+Request 2: primary model fails → fallback model used automatically → success
+Request 3: primary model fails → fallback model used automatically → success
 ```
 
+> **How it works:** The proxy inspects every outbound request body. If the session is in fallback mode, it replaces the `model` field with the configured fallback model. This happens transparently — the client does not need to change anything.
 ### 3. Streaming Response Fallback
 
 For streaming (SSE) responses, failure detection works on the buffered SSE body. The proxy detects `rate_limit_error` events in the stream and can trigger retry (and fallback) before the stream completes.
