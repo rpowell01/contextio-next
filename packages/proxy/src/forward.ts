@@ -1395,42 +1395,21 @@ export function createProxyHandler(
                            fallbackConfig.fallbackProvider &&
                            fallbackConfig.fallbackProvider !== provider
                          ) {
-                           opts.sessionManager.activateFallback(
-                             sessionId,
-                             fallbackConfig.fallbackProvider,
-                             fallbackConfig.fallbackModel,
-                             `failure response (${proxyRes.statusCode}) on ${provider}`,
-                           );
+                            opts.sessionManager.activateFallback(
+                              sessionId,
+                              fallbackConfig.fallbackProvider,
+                              fallbackConfig.fallbackModel,
+                              `failure response (${proxyRes.statusCode}) on ${provider}`,
+                            );
 
-                           // Buffer the streaming response and retry with fallback provider
-                           const chunks: Buffer[] = [];
-                           streamBody.on('data', (chunk: Buffer) => {
-                             chunks.push(chunk);
-                           });
-                           streamBody.on('end', async () => {
-                             const responseBody = Buffer.concat(chunks).toString('utf-8');
-                             console.error('[FALLBACK DEBUG] Streaming failure detected, retrying with fallback provider');
+                            console.error('[FALLBACK DEBUG] Streaming failure detected, retrying with fallback provider');
 
-                             // Re-issue request to fallback provider
-                             const fallbackProvider = fallbackConfig.fallbackProvider as Provider;
-                             const fallbackModel = fallbackConfig.fallbackModel;
+                            // Update the provider in the context to use fallback
+                            currentCtx.provider = fallbackConfig.fallbackProvider as Provider;
 
-                             // Create a new context for the fallback request
-                             const fallbackCtx: RequestContext = {
-                               ...currentCtx,
-                               provider: fallbackProvider,
-                               model: fallbackModel,
-                               fallbackAttempted: true,
-                             };
-
-                             // Re-issue the forward request to the fallback provider
-                             doForward(fallbackCtx, opts, (streamBody2: NodeJS.Stream, streamHeaders2: HeaderMap, statusCode: number) => {
-                               finishResponse(streamBody2, streamHeaders2, statusCode);
-                             });
-                           });
-                           // Consume the original stream to prevent memory leaks
-                           streamBody.resume();
-                           return; // Don't call finishResponse with the failed response
+                            // Re-issue the forward request to the fallback provider
+                            doForward(currentCtx);
+                            return; // Don't call finishResponse with the failed response
                          }
                        }
                      }
