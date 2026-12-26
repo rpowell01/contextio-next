@@ -1379,7 +1379,8 @@ export function createProxyHandler(
                         );
                       }
                     }
-                    if (opts.sessionManager && sessionId) {
+                    console.error('[FALLBACK DEBUG] opts.sessionManager:', !!opts.sessionManager, 'sessionId:', sessionId);
+                   if (opts.sessionManager && sessionId) {
                       const isAlreadyInFallback = opts.sessionManager.isFallbackActive(
                         sessionId,
                       );
@@ -1439,9 +1440,10 @@ export function createProxyHandler(
                       sessionId,
                     );
                     if (!isAlreadyInFallback) {
-                      const settings = getSettings();
-                      const fallbackConfig =
-                        settings?.fallbackProviders?.[provider as Provider];
+                       const settings = getSettings();
+                       const fallbackConfig =
+                         settings?.fallbackProviders?.[provider as Provider];
+                       console.error('[FALLBACK DEBUG] settings:', !!settings, 'fallbackConfig:', fallbackConfig, 'provider:', provider);
                       if (
                         fallbackConfig?.enabled &&
                         fallbackConfig.fallbackProvider &&
