@@ -942,7 +942,7 @@ export function createProxyHandler(
             const shouldBufferStreamForRetry = hasRetryPlugin && isStreaming;
             
             // Get max buffer size for streaming retry from provider config (default 10MB)
-            const providerConfig = opts.providers[provider];
+            const providerConfig = opts.providers[ctx.provider];
             const maxStreamBufferSize = providerConfig?.retry?.maxResponseBufferSize ?? 10 * 1024 * 1024;
 
             // Helper to flush buffered chunks and start streaming directly to client
